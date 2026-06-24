@@ -1,0 +1,38 @@
+# Python cache / virtualenv
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+.venv/
+venv/
+
+# Local editor / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets / local runtime config
+.env
+
+# Generated logs / reports
+/logs/
+/reports/
+/python-audio-separator/logs/
+
+# Temporary audio processing outputs
+/temp_wav/
+
+# Raw audio / separated stems
+/audio/
+/wav/
+
+# Generated transcription data
+/data/
+/data_cleaned/
+.agents/skills/
+.agent/

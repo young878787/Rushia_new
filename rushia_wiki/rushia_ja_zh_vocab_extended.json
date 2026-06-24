@@ -1,0 +1,677 @@
+{
+  "_meta": {
+    "version": "2.0",
+    "based_on": "rushia_ja_zh_vocab.json (49 entries)",
+    "added_rules": 12,
+    "purpose": "挖掘 ASR 規則外的名字變體與術語標準化規則,提升中文翻譯與知識圖譜品質"
+  },
+  "overrides": [
+    {
+      "rule_id": "R008",
+      "wrong_ja": "飼料さん",
+      "right_ja": "殭屍さん",
+      "reason": "原 vocab 將「飼料さん → 資料さん」方向錯;粉絲暱稱「料」= 綠粽子/殭屍的諧音,應為「殭屍さん」。詳見 reports/00_integrated_audit.md 錯誤 4"
+    },
+    {
+      "rule_id": "R009",
+      "regex_pattern": "(?<![アカサタナハマヤラワ])レシア(?!ン|い|ます|だった|てる|先輩|さん|チャ|杯)",
+      "replacement": "るしあ",
+      "reason": "R009 原為全詞替換,但 ASR 誤聽常見「レシアン」「たまレシア」「アレシア」等,直接替換會產生不存在日文詞。加 lookbehind/lookahead 排除 8 種後綴與常見前綴組合。"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "R009",
+      "type": "name_canonicalization",
+      "wrong_ja": "レシア",
+      "right_ja": "るしあ",
+      "regex_pattern": "(?<![アカサタナハマヤラワ])レシア(?!ン|い|ます|だった|てる|先輩|さん|チャ|杯)",
+      "zh_explanation": "ASR 把「るしあ」誤聽為「レシア」,語料中為低頻誤拼,統一回正確平假名寫法;排除常見動詞接續避免越界",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "レシア 是るしあ 的常見 ASR 誤拼,語料中為錯誤形態;回歸標準平假名有利於後續翻譯"
+    },
+    {
+      "rule_id": "R010",
+      "type": "name_canonicalization",
+      "wrong_ja": "ルシィ",
+      "right_ja": "ルシア",
+      "zh_explanation": "「ルシィ」是「ルシア」的英文式拼法變體,統一回片假名",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "ルシア 為其名字的片假名標準寫法,ルシィ 為 ASR 變體"
+    },
+    {
+      "rule_id": "R011",
+      "type": "name_canonicalization",
+      "wrong_ja": "ルシー",
+      "right_ja": "ルシア",
+      "zh_explanation": "「ルシー」為英文 Romanji 拼法,統一回片假名",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "ルシア 為片假名標準寫法,ルシー 為英文化變體"
+    },
+    {
+      "rule_id": "R012",
+      "type": "name_canonicalization",
+      "wrong_ja": "ペコら",
+      "right_ja": "ペコラ",
+      "zh_explanation": "「ペコら」是「ペコラ」混合平假名的變體",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "ペコラ 為片假名標準寫法,ペコら 為混寫變體"
+    },
+    {
+      "rule_id": "R013",
+      "type": "jargon_standardization",
+      "wrong_ja": "メンシプ",
+      "right_ja": "メンバーシップ",
+      "zh_explanation": "「メンシプ」是「メンバーシップ」(membership) 的 VTuber 圈內口語簡稱",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "メンバーシップ 為 YouTube 會員功能正式名稱,メンシプ 為口語簡稱;為 KG 一致性回正式名"
+    },
+    {
+      "rule_id": "R014",
+      "type": "jargon_standardization",
+      "wrong_ja": "メン",
+      "right_ja": "メンバー",
+      "zh_explanation": "「メン」是「メンバー」(member/會員) 的極簡稱",
+      "risk_level": "medium",
+      "auto_apply": false,
+      "reason": "「メン」也可能指「メンバーシップ」或泛指「成員」,有歧義;不自動套用,僅在 review 標記"
+    },
+    {
+      "rule_id": "R015",
+      "type": "speaker_name_canonicalization",
+      "wrong_ja": "(?<!ア)(ルシア|ルシ[ァァ]?|ルシ[プパ]?|デシア|リシア|レサ)(?!ン|い|ます|だった|てる|先輩|さん|チャ|杯)|ルピ|ルサ|ルシファー|ルダム|ルシピ|デア|ルルハルシュウリス|ルーシア",
+      "right_ja": "るしあ",
+      "use_regex": true,
+      "zh_explanation": "「るしあ」共有 14 種 ASR 誤拼變體;R009 只處理「レシア」,其他 13 種仍殘留 12,395 次,翻譯 LLM 會把「ルシア」當外國人名硬翻",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "全域講者名 14 種變體 → 統一平假名;短變體 (ルシア/ルシ/デシア/リシア/レサ) 加 8 種後綴 exclusion + 「ア」前綴 exclusion (處理「アレシア」FP) 避免越界;長變體 (ルシファー/ルダム/ルシピ/ルピ/ルサ) 無 exclusion 因為後綴不會產生 FP"
+    },
+    {
+      "rule_id": "R016",
+      "type": "structural_skip",
+      "detection": "tag_list_dump",
+      "condition": "len(applied_rules & {R001..R008}) >= 3 AND text.count('、') >= 5",
+      "action": "set is_template=true, skip_for_downstream=true, translation_priority=normal, add_issue('tag_list_dump'); status 保持 normalized",
+      "zh_explanation": "自介段 / YouTube hashtag 列表段,被 R001-R008 同時觸發 ≥3 條且含 5 個以上「、」頓號;整段翻譯一次就夠,目前會被當 normal 段送翻浪費 token",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "12+ 段 tag-list 段全部 skip;翻譯者跳過 200-1000 字無聊內容/段"
+    },
+    {
+      "rule_id": "R017",
+      "type": "asr_repetition_detector",
+      "detection": "repetition",
+      "condition": "len(text) > 1500 AND max(各字元出現次數) >= 50 AND (end_seconds - start_seconds) < 120",
+      "action": "set status='outlier', skip_for_downstream=true, translation_priority='low', add_issue('asr_repetition_artifact'), text=text[:200]+'…[truncated]'",
+      "zh_explanation": "ASR 進入 hallucination/重複模式(純「いたいた…」「あ…」×數千次),會打爆 LLM context window",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "13 段噪音全部 outlier + skip;截斷到 200 字保留前段真實內容"
+    },
+    {
+      "rule_id": "R018",
+      "type": "asr_error",
+      "wrong_ja": "ACR",
+      "right_ja": "ASMR",
+      "zh_explanation": "檔 41【立体音響】ASMR 設備場景被 ASR 誤聽為 ACR(殘留 2 次),R016 新增",
+      "risk_level": "low",
+      "auto_apply": true,
+      "reason": "ASMR 為標準縮寫,ACR 為 ASR 誤聽;翻譯者若照翻會誤解"
+    }
+  ],
+  "new_terms": [
+    {
+      "ja": "るシオン",
+      "zh": "Rushion (潤羽るしあ + 紫咲シオン 合作系列)",
+      "type": "person"
+    },
+    {
+      "ja": "るシオン",
+      "zh": "るシオン (合作系列名)",
+      "type": "series"
+    },
+    {
+      "ja": "るしあ視点",
+      "zh": "露西婭視角",
+      "type": "series_format"
+    },
+    {
+      "ja": "るしあの訪問",
+      "zh": "露西婭的訪問 (直播系列)",
+      "type": "series"
+    },
+    {
+      "ja": "メンバーシップ",
+      "zh": "會員 (YouTube Membership)",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "メンシプ",
+      "zh": "會員 (口語簡稱)",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "スパチャ",
+      "zh": "Super Chat (YouTube 付費留言)",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "スパ",
+      "zh": "Super Chat (簡稱)",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "赤スパ",
+      "zh": "紅色 Super Chat",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "青スパ",
+      "zh": "青色 Super Chat",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "虹スパ",
+      "zh": "彩虹 Super Chat (高金額)",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "にじスパ",
+      "zh": "彩虹 Super Chat (簡稱)",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "ニジスパ",
+      "zh": "彩虹 Super Chat",
+      "type": "platform_feature"
+    },
+    {
+      "ja": "星街すいせい",
+      "zh": "星街彗星 (hololive 0期生)",
+      "type": "person"
+    },
+    {
+      "ja": "すいせい",
+      "zh": "彗星 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "すいちゃん",
+      "zh": "彗星 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "さくらみこ",
+      "zh": "櫻巫女 (hololive 0期生)",
+      "type": "person"
+    },
+    {
+      "ja": "みこ",
+      "zh": "巫女/美子 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "みこち",
+      "zh": "美子 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "ときのそら",
+      "zh": "時乃空 (hololive 0期生)",
+      "type": "person"
+    },
+    {
+      "ja": "そら",
+      "zh": "空 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "ロボ子さん",
+      "zh": "機器人小姐 (hololive 0期生)",
+      "type": "person"
+    },
+    {
+      "ja": "ロボ子",
+      "zh": "機器子 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "あくあ",
+      "zh": "阿夸 (hololive 1期生)",
+      "type": "person"
+    },
+    {
+      "ja": "湊あくあ",
+      "zh": "湊阿夸 (hololive 1期生)",
+      "type": "person"
+    },
+    {
+      "ja": "夏色まつり",
+      "zh": "夏色祭典 (hololive 1期生)",
+      "type": "person"
+    },
+    {
+      "ja": "まつり",
+      "zh": "祭典 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "白上フブキ",
+      "zh": "白上吹雪 (hololive 1期生 + Gamers)",
+      "type": "person"
+    },
+    {
+      "ja": "フブキ",
+      "zh": "吹雪 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "赤井はあと",
+      "zh": "赤井心 (hololive 1期生)",
+      "type": "person"
+    },
+    {
+      "ja": "はあと",
+      "zh": "心 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "夜空メル",
+      "zh": "夜空梅露 (hololive 1期生)",
+      "type": "person"
+    },
+    {
+      "ja": "メル",
+      "zh": "梅露 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "角巻わため",
+      "zh": "角卷綿芽 (hololive 4期生)",
+      "type": "person"
+    },
+    {
+      "ja": "わため",
+      "zh": "綿芽 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "雪花ラミィ",
+      "zh": "雪花菈米 (hololive 5期生)",
+      "type": "person"
+    },
+    {
+      "ja": "ラミィ",
+      "zh": "菈米 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "尾丸ポルカ",
+      "zh": "尾丸波爾卡 (hololive 5期生)",
+      "type": "person"
+    },
+    {
+      "ja": "ポルカ",
+      "zh": "波爾卡 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "鷹嶺ルイ",
+      "zh": "鷹嶺路易 (hololive 6期生)",
+      "type": "person"
+    },
+    {
+      "ja": "ルイ",
+      "zh": "路易 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "博衣こより",
+      "zh": "博衣小依 (hololive 6期生)",
+      "type": "person"
+    },
+    {
+      "ja": "こより",
+      "zh": "小依 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "沙花叉クロヱ",
+      "zh": "沙花叉克洛伊 (hololive 6期生)",
+      "type": "person"
+    },
+    {
+      "ja": "クロヱ",
+      "zh": "克洛伊 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "風真いろは",
+      "zh": "風真伊呂波 (hololive 6期生)",
+      "type": "person"
+    },
+    {
+      "ja": "いろは",
+      "zh": "伊呂波 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "潤羽るしあ",
+      "zh": "潤羽露西婭 (hololive 3期生)",
+      "type": "person"
+    },
+    {
+      "ja": "兎田ぺこら",
+      "zh": "兔田佩克拉 (hololive 3期生)",
+      "type": "person"
+    },
+    {
+      "ja": "宝鐘マリン",
+      "zh": "寶鐘瑪琳 (hololive 3期生)",
+      "type": "person"
+    },
+    {
+      "ja": "不知火フレア",
+      "zh": "不知火芙蕾雅 (hololive 3期生)",
+      "type": "person"
+    },
+    {
+      "ja": "白銀ノエル",
+      "zh": "白銀諾艾爾 (hololive 3期生)",
+      "type": "person"
+    },
+    {
+      "ja": "大神ミオ",
+      "zh": "大神澪 (hololive Gamers)",
+      "type": "person"
+    },
+    {
+      "ja": "ミオ",
+      "zh": "澪 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "猫又おかゆ",
+      "zh": "貓又小粥 (hololive Gamers)",
+      "type": "person"
+    },
+    {
+      "ja": "おかゆ",
+      "zh": "小粥 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "癒月ちょこ",
+      "zh": "癒月巧可 (hololive Gamers)",
+      "type": "person"
+    },
+    {
+      "ja": "ちょこ",
+      "zh": "巧可 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "紫咲シオン",
+      "zh": "紫咲詩音 (hololive 1期生)",
+      "type": "person"
+    },
+    {
+      "ja": "シオン",
+      "zh": "詩音 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "百鬼あやめ",
+      "zh": "百鬼綾目 (hololive 2期生)",
+      "type": "person"
+    },
+    {
+      "ja": "あやめ",
+      "zh": "綾目 (暱稱)",
+      "type": "person"
+    },
+    {
+      "ja": "Pekora",
+      "zh": "佩克拉 (英文)",
+      "type": "person"
+    },
+    {
+      "ja": "Rushia",
+      "zh": "露西婭 (英文)",
+      "type": "person"
+    },
+    {
+      "ja": "Minecraft",
+      "zh": "我的世界 (遊戲英文名)",
+      "type": "game"
+    },
+    {
+      "ja": "マイクラ",
+      "zh": "我的世界 (簡稱)",
+      "type": "game"
+    },
+    {
+      "ja": "マインクラフト",
+      "zh": "我的世界 (遊戲日文名)",
+      "type": "game"
+    },
+    {
+      "ja": "Splatoon",
+      "zh": "漆彈大作戰 (遊戲英文名)",
+      "type": "game"
+    },
+    {
+      "ja": "スプラ",
+      "zh": "漆彈大作戰 (簡稱)",
+      "type": "game"
+    },
+    {
+      "ja": "スプラトゥーン",
+      "zh": "漆彈大作戰 (遊戲日文名)",
+      "type": "game"
+    },
+    {
+      "ja": "APEX",
+      "zh": "Apex Legends (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "エイペックス",
+      "zh": "Apex Legends (片假名)",
+      "type": "game"
+    },
+    {
+      "ja": "Minecraft",
+      "zh": "我的世界 (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "バイオハザード",
+      "zh": "Resident Evil (遊戲日文名)",
+      "type": "game"
+    },
+    {
+      "ja": "バイオ",
+      "zh": "Resident Evil (簡稱)",
+      "type": "game"
+    },
+    {
+      "ja": "マリオカート",
+      "zh": "Mario Kart (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "マリカ",
+      "zh": "Mario Kart (簡稱)",
+      "type": "game"
+    },
+    {
+      "ja": "AmongUs",
+      "zh": "Among Us (太空狼人殺)",
+      "type": "game"
+    },
+    {
+      "ja": "アモングアス",
+      "zh": "Among Us (片假名)",
+      "type": "game"
+    },
+    {
+      "ja": "PUBG",
+      "zh": "絕地求生 (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "シャドウバース",
+      "zh": "Shadowverse 影之詩 (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "原神",
+      "zh": "原神 (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "フォートナイト",
+      "zh": "Fortnite (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "VALORANT",
+      "zh": "VALORANT (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "ヴァロラント",
+      "zh": "VALORANT (片假名)",
+      "type": "game"
+    },
+    {
+      "ja": "モンスターハンター",
+      "zh": "魔物獵人 (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "モンハン",
+      "zh": "魔物獵人 (簡稱)",
+      "type": "game"
+    },
+    {
+      "ja": "あつまれどうぶつの森",
+      "zh": "集合啦動物森友會 (遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "あつ森",
+      "zh": "動物森友會 (簡稱)",
+      "type": "game"
+    },
+    {
+      "ja": "壺おじ",
+      "zh": "壺男 (Getting Over It 角色)",
+      "type": "character"
+    },
+    {
+      "ja": "壺おじさん",
+      "zh": "壺男先生 (暱稱)",
+      "type": "character"
+    },
+    {
+      "ja": "やしき",
+      "zh": "屋敷 (恐怖遊戲)",
+      "type": "game"
+    },
+    {
+      "ja": "ぜんまい",
+      "zh": "ぜんまい (台詞)",
+      "type": "phrase"
+    },
+    {
+      "ja": "ぜんまいム兵衛",
+      "zh": "ぜんまいム兵衛 (角色名)",
+      "type": "character"
+    },
+    {
+      "ja": "ゲラ",
+      "zh": "大笑 (VTuber 圈用法)",
+      "type": "phrase"
+    },
+    {
+      "ja": "まじ卍",
+      "zh": "真的 (網路用語)",
+      "type": "slang"
+    },
+    {
+      "ja": "ずりー",
+      "zh": "作弊 (網路用語)",
+      "type": "slang"
+    },
+    {
+      "ja": "乙",
+      "zh": "辛苦了 (網路用語)",
+      "type": "slang"
+    },
+    {
+      "ja": "おつ",
+      "zh": "辛苦了 (簡稱)",
+      "type": "slang"
+    },
+    {
+      "ja": "草",
+      "zh": "笑 (網路用語)",
+      "type": "slang"
+    },
+    {
+      "ja": "w",
+      "zh": "笑 (網路用語)",
+      "type": "slang"
+    },
+    {
+      "ja": "wｗｗ",
+      "zh": "笑 (網路用語)",
+      "type": "slang"
+    }
+  ],
+  "v2_added_terms": [
+    {
+      "ja": "ACR",
+      "zh": "ASMR (ASR 誤聽,已被 R018 修正)",
+      "type": "asr_error"
+    },
+    {
+      "ja": "るしあン",
+      "zh": "るしあ (R009 過度修正 FP,已加 exclusion)",
+      "type": "r009_fp"
+    },
+    {
+      "ja": "たまるしあ",
+      "zh": "たまる + るしあ (R009 過度修正 FP,已加 exclusion)",
+      "type": "r009_fp"
+    },
+    {
+      "ja": "るしあい",
+      "zh": "るしあ + い (R009 過度修正 FP,已加 exclusion)",
+      "type": "r009_fp"
+    },
+    {
+      "ja": "資料さん",
+      "zh": "殭屍さん (R008 方向錯,已修正)",
+      "type": "r008_fp"
+    },
+    {
+      "ja": "タグリスト",
+      "zh": "hashtag 列表段 (R016 自動 skip)",
+      "type": "structural"
+    },
+    {
+      "ja": "いたいた",
+      "zh": "ASR 重複噪音 (R017 自動 outlier)",
+      "type": "asr_repetition"
+    }
+  ]
+}
