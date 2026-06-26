@@ -12,7 +12,6 @@ from .config import (
     PUNCTUATION_PROVIDER,
     PUNCTUATION_MODEL,
     GOOGLE_PUNCTUATION_MODEL,
-    OPENCODE_GO_PUNCTUATION_MODEL,
 )
 from .vocab import load_asr_vocab_terms, build_asr_system_prompt
 from .asr import check_vllm_server
@@ -156,7 +155,7 @@ async def main_async() -> None:
         args.punctuation_model = (
             os.getenv("PUNCTUATION_MODEL")
             or (
-                os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", OPENCODE_GO_PUNCTUATION_MODEL)
+                os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")
                 if args.punctuation_provider == "opencode"
                 else os.getenv("GEMINI_PUNCTUATION_MODEL", GOOGLE_PUNCTUATION_MODEL)
             )

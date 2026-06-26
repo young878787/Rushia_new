@@ -7,10 +7,10 @@ import requests
 
 from ..config import (
     PUNCTUATION_MODEL,
-    OPENCODE_GO_THINKING,
-    OPENCODE_GO_MAX_TOKENS,
-    OPENCODE_GO_TIMEOUT,
-    OPENCODE_GO_TEMPERATURE,
+    PUNCTUATION_THINKING,
+    PUNCTUATION_MAX_TOKENS,
+    PUNCTUATION_TIMEOUT,
+    PUNCTUATION_TEMPERATURE,
 )
 
 from .client import PunctuationClient
@@ -100,7 +100,7 @@ def _call_opencode_punctuation(
     if not punctuation_client.opencode_api_key:
         raise ValueError("OPENCODE_GO_API_KEY is required for opencode punctuation")
 
-    max_tokens = max(256, min(OPENCODE_GO_MAX_TOKENS, int(len(text) * 2.5) + 256))
+    max_tokens = max(256, min(PUNCTUATION_MAX_TOKENS, int(len(text) * 2.5) + 256))
     response = requests.post(
         punctuation_client.opencode_url,
         headers={
@@ -110,11 +110,11 @@ def _call_opencode_punctuation(
         json={
             "model": model,
             "messages": _build_opencode_punctuation_messages(text),
-            "temperature": OPENCODE_GO_TEMPERATURE,
+            "temperature": PUNCTUATION_TEMPERATURE,
             "max_tokens": max_tokens,
-            "thinking": {"type": OPENCODE_GO_THINKING},
+            "thinking": {"type": PUNCTUATION_THINKING},
         },
-        timeout=OPENCODE_GO_TIMEOUT,
+        timeout=PUNCTUATION_TIMEOUT,
     )
     response.raise_for_status()
     data = response.json()
