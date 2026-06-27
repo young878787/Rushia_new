@@ -33,10 +33,10 @@ INDEX_FILENAMES = {
 
 def refresh_global_index_artifacts(
     *,
-    memory_dir: str | Path = "data_memory/雜談",
+    memory_dir: str | Path = "data_memory",
     index_dir: str | Path = "data_memory/index",
 ) -> dict[str, Any]:
-    memory_paths = sorted(Path(memory_dir).glob("*.memory.json"))
+    memory_paths = sorted(Path(memory_dir).rglob("*.memory.json"))
     memory_artifacts = [read_json(path) for path in memory_paths]
     artifacts = build_global_index_artifacts(memory_artifacts)
     output_dir = Path(index_dir)
@@ -110,7 +110,14 @@ def _collect_records(memory_artifacts: list[dict[str, Any]]) -> list[dict[str, A
 def _entity_index(records: list[dict[str, Any]], generated_at: str) -> dict[str, Any]:
     entities: dict[str, dict[str, Any]] = {}
 
-    def ensure(entity_id: str, *, source_path: str | None = None) -> None:
+    def ensure(
+        entity_id: str,
+        *,
+        source_path: str | None = None,
+        atomic_note_id: str | None = None,
+        event_id: str | None = None,
+        memory_id: str | None = None,
+    ) -> None:
         entity_id = _norm_key(entity_id)
         if not entity_id:
             return
@@ -125,15 +132,31 @@ def _entity_index(records: list[dict[str, Any]], generated_at: str) -> dict[str,
             },
         )
         _append_unique(entity["source_paths"], source_path)
+        _append_unique(entity["atomic_note_ids"], atomic_note_id)
+        _append_unique(entity["event_ids"], event_id)
+        _append_unique(entity["memory_ids"], memory_id)
 
     for record in records:
         item = record["item"]
         source_path = record["source_path"]
-        ensure(str(item.get("subject") or "uruha_rushia"), source_path=source_path)
-        for entity_id in _string_list(item.get("related_entities")):
-            ensure(entity_id, source_path=source_path)
-        for entity_id in _string_list(item.get("participant_entity_ids")):
-            ensure(entity_id, source_path=source_path)
+        atomic_note_id = None
+        event_id = None
+        memory_id = None
+        if record["kind"] == "atomic_note":
+            atomic_note_id = str(item.get("note_id") or "").strip() or None
+        elif record["kind"] == "event":
+            event_id = str(item.get("event_id") or "").strip() or None
+        elif record["kind"] == "memory":
+            memory_id = str(item.get("memory_id") or "").strip() or None
+
+        for entity_id in _entity_ids_for_record(item):
+            ensure(
+                entity_id,
+                source_path=source_path,
+                atomic_note_id=atomic_note_id,
+                event_id=event_id,
+                memory_id=memory_id,
+            )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -342,6 +365,16 @@ def _dict_list(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
+
+
+def _entity_ids_for_record(item: dict[str, Any]) -> list[str]:
+    entity_ids: list[str] = []
+    _append_unique(entity_ids, str(item.get("subject") or "uruha_rushia").strip())
+    for entity_id in _string_list(item.get("related_entities")):
+        _append_unique(entity_ids, entity_id)
+    for entity_id in _string_list(item.get("participant_entity_ids")):
+        _append_unique(entity_ids, entity_id)
+    return entity_ids
 
 
 def _string_list(value: Any) -> list[str]:

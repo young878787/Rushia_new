@@ -132,6 +132,62 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
             persisted = json.loads((index_dir / "human_review_log.json").read_text(encoding="utf-8"))
             self.assertEqual(persisted["items"], existing_log["items"])
 
+    def test_entity_index_backfills_links_from_subject_related_entities_and_participants(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        {
+                            "note_id": "n1",
+                            "subject": "uruha_rushia",
+                            "predicate": "greets",
+                            "object": "fandead",
+                            "claim_zh_tw": "潤羽露西亞和粉絲打招呼。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "evidence_refs": [{"segment_index": 0}],
+                            "related_entities": ["fandead_audience"],
+                        }
+                    ],
+                    event_items=[
+                        {
+                            "event_id": "e1",
+                            "title": "聯動事件",
+                            "summary_zh_tw": "潤羽露西亞與同伴一起直播。",
+                            "participant_entity_ids": ["uruha_rushia", "pekora"],
+                            "related_entities": ["fandead_audience"],
+                            "related_note_ids": ["n1"],
+                        }
+                    ],
+                    memory_items=[
+                        {
+                            "memory_id": "m1",
+                            "subject": "uruha_rushia",
+                            "category": "stable_profile",
+                            "title": "和粉絲互動熱絡",
+                            "support_level": "explicit",
+                            "confidence_score": 0.8,
+                            "atomic_note_ids": ["n1"],
+                            "related_event_ids": ["e1"],
+                            "related_entities": ["fandead_audience"],
+                        }
+                    ],
+                )
+            ]
+        )
+
+        entities = {item["entity_id"]: item for item in artifacts["entity_index"]["entities"]}
+
+        self.assertEqual(entities["uruha_rushia"]["atomic_note_ids"], ["n1"])
+        self.assertEqual(entities["uruha_rushia"]["event_ids"], ["e1"])
+        self.assertEqual(entities["uruha_rushia"]["memory_ids"], ["m1"])
+        self.assertEqual(entities["fandead_audience"]["atomic_note_ids"], ["n1"])
+        self.assertEqual(entities["fandead_audience"]["event_ids"], ["e1"])
+        self.assertEqual(entities["fandead_audience"]["memory_ids"], ["m1"])
+        self.assertEqual(entities["pekora"]["event_ids"], ["e1"])
+        self.assertEqual(entities["pekora"]["atomic_note_ids"], [])
+        self.assertEqual(entities["pekora"]["memory_ids"], [])
+
     def _memory_artifact(
         self,
         *,

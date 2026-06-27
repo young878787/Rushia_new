@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rushia_memory.cli import run_translation_memory_sample
 from rushia_memory.manifest import build_input_manifest
 from rushia_memory.memory_tagger.opencode import normalize_memory_payload
 from rushia_memory.wiki_context.builder import (
@@ -12,6 +13,44 @@ from rushia_memory.wiki_context.builder import (
 
 
 class RushiaMemoryManifestTests(unittest.TestCase):
+    def test_manifest_skips_is_template_segments(self) -> None:
+        """cleaning.is_template=True 的段（深度防護）也應被 skip。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp)
+            self._write_json(
+                input_dir / "sample.json",
+                {
+                    "segments": [
+                        self._segment("ネクロマンサーです。", priority="normal"),
+                        self._segment("R016 標記但 priority 仍 normal", priority="normal", is_template=True),
+                    ]
+                },
+            )
+
+            manifest = build_input_manifest(input_dir)
+
+            self.assertEqual(manifest["summary"]["segment_count"], 2)
+            self.assertEqual(manifest["summary"]["selected_count"], 1)
+            self.assertEqual(manifest["summary"]["skipped_count"], 1)
+            self.assertEqual(
+                manifest["summary"]["skip_reasons"],
+                {"is_template": 1},
+            )
+
+    def test_manifest_is_template_takes_precedence_over_priority(self) -> None:
+        """is_template 應在 priority 之前被檢查（即使 priority=normal 也要擋下）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp)
+            self._write_json(
+                input_dir / "sample.json",
+                {"segments": [self._segment("ネクロマンサーです。", priority="normal", is_template=True)]},
+            )
+
+            manifest = build_input_manifest(input_dir)
+
+            self.assertEqual(manifest["summary"]["skipped_count"], 1)
+            self.assertEqual(manifest["summary"]["skip_reasons"], {"is_template": 1})
+
     def test_manifest_filters_segments_and_counts_skip_reasons(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             input_dir = Path(tmp)
@@ -60,6 +99,85 @@ class RushiaMemoryManifestTests(unittest.TestCase):
             self.assertEqual(selected[0]["raw_text"], "raw ネクロマンサーです。")
             self.assertEqual(selected[0]["glossary_hits"], [])
 
+    def test_manifest_runtime_guard_skips_glossary_dump_without_source_schema_change(self) -> None:
+        glossary_dump = (
+            "潤羽るしあ（うるは るしあ）こんるしおつるしあふぁんでっど"
+            "ネクロマンサーネクロマンサーの姫初号機台パン（台をパンチする）"
+            "キレ芸病嬌ざまぁるーしー緑粽子壁砧板ぺこらまふまふみけねこ"
+            "ホロライブ3期生Yasuyuki（やすゆき）fumiぽんぷ長うまぴょい伝説"
+            "ASMRMinecraftSplatoon生化危機PUBG影之詩宝鐘マリン不知火フレア白銀ノエル"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp)
+            self._write_json(
+                input_dir / "sample.json",
+                {
+                    "segments": [
+                        self._segment(
+                            glossary_dump,
+                            priority="high",
+                            applied_rules=[f"R{i:03d}" for i in range(1, 9)],
+                        )
+                    ]
+                },
+            )
+
+            manifest = build_input_manifest(input_dir)
+
+            self.assertEqual(manifest["summary"]["selected_count"], 0)
+            self.assertEqual(manifest["summary"]["skip_reasons"], {"memory_guard_glossary_dump": 1})
+
+    def test_manifest_runtime_guard_marks_low_value_memory_segments(self) -> None:
+        gratitude_dense = "、".join(f"リスナー{index}ちゃんありがとう" for index in range(18))
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp)
+            self._write_json(
+                input_dir / "sample.json",
+                {
+                    "segments": [
+                        self._segment(gratitude_dense, priority="normal"),
+                        self._segment("今日はゲームの感想を話します。", priority="normal"),
+                    ]
+                },
+            )
+
+            manifest = build_input_manifest(input_dir)
+
+            self.assertEqual(manifest["summary"]["selected_count"], 2)
+            guarded = manifest["files"][0]["selected_segments"][0]
+            self.assertEqual(guarded["memory_guard"]["markers"], ["gratitude_dense", "low_memory_value"])
+            self.assertTrue(guarded["memory_guard"]["skip_for_memory"])
+            self.assertEqual(
+                guarded["source_cleaning"]["memory_guard"]["reason"],
+                "gratitude_dense",
+            )
+            normal = manifest["files"][0]["selected_segments"][1]
+            self.assertEqual(normal["memory_guard"]["markers"], [])
+
+    def test_manifest_runtime_guard_marks_fan_name_rollcall(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp)
+            self._write_json(
+                input_dir / "sample.json",
+                {
+                    "segments": [
+                        self._segment(
+                            "リスナーちゃんありがとう、みんなありがとう。",
+                            priority="normal",
+                            is_fan_name_segment=True,
+                        )
+                    ]
+                },
+            )
+
+            manifest = build_input_manifest(input_dir)
+
+            self.assertEqual(manifest["summary"]["selected_count"], 1)
+            segment = manifest["files"][0]["selected_segments"][0]
+            self.assertEqual(segment["memory_guard"]["markers"], ["fan_name_rollcall", "low_memory_value"])
+            self.assertTrue(segment["memory_guard"]["skip_for_memory"])
+            self.assertFalse(segment["memory_guard"]["skip_translation"])
+
     def test_manifest_limit_segments_is_global(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             input_dir = Path(tmp)
@@ -78,6 +196,79 @@ class RushiaMemoryManifestTests(unittest.TestCase):
             self.assertEqual(manifest["summary"]["skip_reasons"], {"limit_segments": 2})
             self.assertEqual(manifest["files"][0]["selected_count"], 2)
             self.assertEqual(manifest["files"][1]["selected_count"], 0)
+
+    def test_manifest_limit_segments_per_file_samples_each_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            input_dir = Path(tmp)
+            self._write_json(
+                input_dir / "a.json",
+                {"segments": [self._segment("a1"), self._segment("a2")]},
+            )
+            self._write_json(
+                input_dir / "b.json",
+                {"segments": [self._segment("b1"), self._segment("b2")]},
+            )
+
+            manifest = build_input_manifest(input_dir, limit_segments_per_file=1)
+
+            self.assertEqual(manifest["summary"]["selected_count"], 2)
+            self.assertEqual(manifest["summary"]["skip_reasons"], {"limit_segments_per_file": 2})
+            self.assertEqual(manifest["files"][0]["selected_count"], 1)
+            self.assertEqual(manifest["files"][1]["selected_count"], 1)
+            self.assertEqual(manifest["files"][0]["selected_segments"][0]["text"], "a1")
+            self.assertEqual(manifest["files"][1]["selected_segments"][0]["text"], "b1")
+
+    def test_manifest_can_scan_data_cleaned_root_by_category(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_root = root / "data_cleaned"
+            category_dir = input_root / "雜談"
+            category_dir.mkdir(parents=True)
+            self._write_json(category_dir / "sample.json", {"segments": [self._segment("root scan")]})
+
+            manifest = build_input_manifest(input_root, category="雜談", limit_files=1)
+
+            self.assertEqual(manifest["summary"]["file_count"], 1)
+            self.assertEqual(manifest["files"][0]["source_relative_path"], "雜談/sample.json")
+            self.assertEqual(manifest["files"][0]["source_relative_dir"], "雜談")
+
+    def test_dry_run_preserves_category_output_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            input_root = root / "data_cleaned"
+            category_dir = input_root / "雜談"
+            category_dir.mkdir(parents=True)
+            self._write_json(category_dir / "sample.json", {"segments": [self._segment("full workflow")]})
+
+            report = run_translation_memory_sample(
+                input_dir=input_root,
+                translated_dir=root / "data_translated",
+                memory_dir=root / "data_memory",
+                index_dir=root / "data_memory" / "index",
+                report_path=root / "reports" / "translation_memory_sample_report.json",
+                manifest_path=root / "reports" / "translation_memory_plan" / "input_manifest.json",
+                review_highlights_json_path=root / "reports" / "review_highlights.json",
+                review_highlights_md_path=root / "reports" / "review_highlights.md",
+                category="雜談",
+                limit_files=1,
+                dry_run=True,
+            )
+
+            output = report["outputs"][0]
+            self.assertEqual(report["summary"]["file_count"], 1)
+            self.assertEqual(
+                Path(output["bilingual_path"]).relative_to(root).as_posix(),
+                "data_translated/雜談/sample.bilingual.json",
+            )
+            self.assertEqual(
+                Path(output["stream_summary_path"]).relative_to(root).as_posix(),
+                "data_memory/雜談/sample.stream_summary.json",
+            )
+            self.assertEqual(
+                Path(output["memory_path"]).relative_to(root).as_posix(),
+                "data_memory/雜談/sample.memory.json",
+            )
+            self.assertTrue((root / "data_memory" / "index" / "memory_index.json").exists())
 
     def test_find_glossary_hits_matches_ja_substrings(self) -> None:
         glossary = [
@@ -174,6 +365,9 @@ class RushiaMemoryManifestTests(unittest.TestCase):
         status: str = "normalized",
         punctuation_failed: bool = False,
         skip_for_downstream: bool = False,
+        is_template: bool = False,
+        is_fan_name_segment: bool = False,
+        applied_rules: list[str] | None = None,
     ) -> dict:
         return {
             "timestamp": {"start": "00:00:01.000", "end": "00:00:02.000"},
@@ -184,6 +378,9 @@ class RushiaMemoryManifestTests(unittest.TestCase):
                 "status": status,
                 "translation_priority": priority,
                 "skip_for_downstream": skip_for_downstream,
+                "is_template": is_template,
+                "is_fan_name_segment": is_fan_name_segment,
+                "applied_rules": applied_rules or [],
             },
         }
 

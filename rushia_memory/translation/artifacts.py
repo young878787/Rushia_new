@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from rushia_memory.io import now_taipei_iso
@@ -20,6 +21,7 @@ def build_bilingual_artifact(
     *,
     client: TranslationMemoryClient | None = None,
     dry_run: bool = False,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     segments = []
     glossary = context_pack.get("glossary") or []
@@ -52,9 +54,20 @@ def build_bilingual_artifact(
             "source_cleaning": segment.get("source_cleaning") or {},
             "glossary_hits": glossary_hits,
         }
+        memory_guard = segment.get("memory_guard")
+        if isinstance(memory_guard, dict) and memory_guard.get("markers"):
+            output_segment["memory_guard"] = memory_guard
         if error:
             output_segment["error"] = error
         segments.append(output_segment)
+        if progress_callback is not None:
+            progress_callback(
+                {
+                    "stage": "translation",
+                    "segment_index": output_segment["segment_index"],
+                    "translation_status": translation_status,
+                }
+            )
 
     return {
         "schema_version": SCHEMA_VERSION,

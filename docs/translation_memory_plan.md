@@ -193,6 +193,7 @@ data_cleaned/雜談/*.json
 ```text
 rushia_memory/
   __init__.py
+  __main__.py
   translation/
   memory_tagger/
   wiki_context/
@@ -200,8 +201,7 @@ rushia_memory/
   io.py
   cli.py
 
-scripts/
-  run_translation_memory_sample.py
+translation_memory_pipeline.py
 ```
 
 理由：
@@ -227,6 +227,7 @@ rushia_memory     = 雙語翻譯、wiki context、記憶標記、KG-ready artifa
 ```text
 rushia_memory/
   __init__.py
+  __main__.py
   translation/
   memory_tagger/
   wiki_context/
@@ -234,8 +235,7 @@ rushia_memory/
   io.py
   cli.py
 
-scripts/
-  run_translation_memory_sample.py
+translation_memory_pipeline.py
 ```
 
 ## Workflow 與責任收斂
@@ -1270,7 +1270,7 @@ rushia_memory/wiki_context/
 
 ```text
 rushia_memory/
-scripts/run_translation_memory_sample.py
+translation_memory_pipeline.py
 ```
 
 功能：

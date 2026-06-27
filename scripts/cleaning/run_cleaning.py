@@ -279,7 +279,12 @@ def detect_status_and_clean(
     is_template = False
     r00x_rule_ids = {f"R{i:03d}" for i in range(1, 9)}  # R001-R008
     r00x_hits = sum(1 for rid in applied_rules if rid in r00x_rule_ids)
-    is_tag_list = r00x_hits >= 3 and cleaned.count("、") >= 5 and len(cleaned) >= 100
+    tag_sep_count = max(
+        cleaned.count("、"),
+        cleaned.count("，"),
+        cleaned.count(","),
+    )
+    is_tag_list = r00x_hits >= 3 and tag_sep_count >= 5 and len(cleaned) >= 100
 
     text_len = len(cleaned)
     char_counter: Counter[str] = Counter(cleaned)

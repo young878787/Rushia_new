@@ -4,6 +4,179 @@
 
 ---
 
+## 0. 本專案現況對位（2026-06）
+
+以下內容是**本 repo 的現況補充**，用來幫助 agent 把通用守則對齊到目前實作狀態。  
+**不要覆蓋或改寫原有系統提示詞**；若外層系統提示與本文件有交集，優先保留原有系統提示詞的人格、語氣與安全規則，本文件只負責 repo 內工作邊界與操作口徑。
+
+### 0.1 專案主體邊界
+
+目前專案可先分成兩個主要責任區：
+
+- `rushia_transcribe/`
+  - 主責音訊到日文轉錄後處理
+  - 包含 ASR、VAD、標點、重試、既有 transcript pipeline
+- `rushia_memory/`
+  - 主責 `data_cleaned/` 之後的 post-process
+  - 包含 manifest、wiki context、雙語翻譯、stream summary、memory tagging、global index、review/highlights、validator、probe
+
+**重要原則：**
+
+- translation-memory 任務預設在 `rushia_memory/` 與 `translation_memory_pipeline.py` 邊界內解決
+- 除非需求明確要求，**不要**順手改 `rushia_transcribe/` 的 ASR / VAD / punctuation 行為
+- `rushia_memory` 是 `docs/translation_memory_plan.md` 的落地邊界，不是臨時 sidecar
+
+### 0.2 目前已落地的 translation-memory workflow
+
+目前 repo 內已存在可執行流程，不應再把它當成純規劃文件：
+
+```text
+data_cleaned/<category>/*.json
+  -> data_translated/<category>/*.bilingual.json
+  -> data_memory/<category>/*.stream_summary.json
+  -> data_memory/<category>/*.memory.json
+  -> data_memory/index/*.json
+  -> logs/translation_memory/<run_id>/*
+```
+
+其中已實作的 stage 包含：
+
+- `manifest builder`
+  - `rushia_memory/manifest.py`
+  - 依 `cleaning`、`punctuation_failed`、priority、limit 規則決定哪些 segments 進下游
+- `wiki context builder`
+  - `rushia_memory/wiki_context/`
+  - 將 `rushia_wiki/` 壓成輕量 context pack 與 glossary lookup
+- `translation stage`
+  - `rushia_memory/translation/`
+  - 產生 `.bilingual.json`
+- `stream summary + memory tagging`
+  - `rushia_memory/memory_tagger/`
+  - 產生 `.stream_summary.json` 與 `.memory.json`
+- `index / review artifacts`
+  - `rushia_memory/indexing.py`
+  - `rushia_memory/review.py`
+- `validator / probe / CLI`
+  - `rushia_memory/validation.py`
+  - `rushia_memory/cli.py`
+  - `translation_memory_pipeline.py`
+
+### 0.3 目前 canonical 入口
+
+若需求和 translation-memory 有關，優先使用以下入口，不要另造平行 script：
+
+- 執行 pipeline：
+  - `python -m rushia_memory run ...`
+  - 或 repo-root wrapper：`python translation_memory_pipeline.py ...`
+- 驗證輸出：
+  - `python -m rushia_memory validate`
+- 驗 live provider / JSON contract：
+  - `python -m rushia_memory probe`
+
+舊 wrapper script 仍可用，但視為 compatibility 層：
+
+- `scripts/run_translation_memory_sample.py`
+- `scripts/validate_translation_memory_outputs.py`
+- `scripts/probe_translation_memory_opencode.py`
+
+### 0.4 目前 artifact / log 口徑
+
+這些是目前 workflow 的既有約定，沒有明確需求不要改：
+
+- 輸入：
+  - `data_cleaned/`
+- 雙語輸出：
+  - `data_translated/`
+- memory 輸出：
+  - `data_memory/`
+- index 輸出：
+  - `data_memory/index/`
+- runtime log / report：
+  - `logs/translation_memory/<run_id>/`
+
+目前 run 預設會寫出：
+
+- `translation_memory_sample_report.json`
+- `input_manifest.json`
+- `review_highlights.json`
+- `review_highlights.md`
+- `pipeline_log.jsonl`
+
+### 0.5 已知實作現況與風險
+
+目前請把下列狀態視為**已知專案現況**：
+
+- `rushia_memory` 已有 unit tests，涵蓋 CLI、manifest、validator、LLM contract、indexing 邏輯
+- `dry-run`、`validate`、`live probe` 是三個不同層級的驗證，不可混稱為「已測成功」
+- `dry-run` 成功只代表流程與 artifact 骨架可落盤
+- `validate` 成功只代表目前輸出符合既有 schema / cross-reference 規則
+- `probe` 或 live `run` 成功，才代表 provider auth 與 JSON contract 真正可用
+
+目前已文件化的高風險點：
+
+- `docs/translation_memory_json_decode_error_investigation.md`
+  - 已確認 translation stage 曾出現 `JSONDecodeError`
+  - 根因指向 `rushia_memory/translation/opencode.py` 僅讀取 `choices[0].message.content`
+  - 在特定模型 / thinking 組合下，可能出現 `content` 為空，導致翻譯全失敗
+- `docs/data_memory_audit_issues_remediation_plan.md`
+  - 已盤點部分 artifact 品質問題，例如欄位不對稱、event id 對不上、memory fallback 空陣列等
+
+因此，凡是涉及 translation-memory 的修補，預設要先分清：
+
+1. 是 schema / validator 問題
+2. 是 provider response shape / auth 問題
+3. 是 prompt / artifact 對齊問題
+4. 是 index / review 回填問題
+
+不要把所有失敗都抽象化成「模型不穩」。
+
+### 0.6 本 repo 建議優先閱讀順序
+
+當任務落在 translation-memory 區域時，優先參考：
+
+1. `docs/translation_memory_plan.md`
+2. `rushia_memory/README.md`
+3. `rushia_memory/cli.py`
+4. `tests/test_rushia_memory_*.py`
+5. 需要查 bug 時再看：
+   - `docs/translation_memory_json_decode_error_investigation.md`
+   - `docs/data_memory_audit_issues_remediation_plan.md`
+
+### 0.7 本 repo 驗證口徑
+
+若修改 `rushia_memory`，優先使用：
+
+1. 相關單元測試
+   - `python -m unittest discover -s tests -p "test_rushia_memory*.py"`
+2. 針對性 CLI 驗證
+   - `python -m rushia_memory run --dry-run ...`
+   - `python -m rushia_memory validate`
+3. live probe / live sample
+   - `python -m rushia_memory probe`
+   - `python -m rushia_memory run ...`
+
+回報時請明確區分：
+
+- `dry-run ok`
+- `validator ok`
+- `live provider ok`
+- `live provider blocked`
+
+### 0.8 translation-memory 任務的預設工作方式
+
+若需求與 `rushia_memory` 有關，預設採以下策略：
+
+- 先維持既有 artifact schema 與 public CLI，不做無關重構
+- 先修真正的 contract / response-shape / validation 問題，再談抽象架構優化
+- 若只需補文件或操作規則，優先補 `docs/` 或本 `AGENT.md`，不要順手改核心流程
+- 若要加新欄位、新 artifact 或改 ID 規則，先確認是否會影響：
+  - `tests/test_rushia_memory_*.py`
+  - `rushia_memory/validation.py`
+  - `docs/translation_memory_plan.md`
+  - `data_memory/index/*.json` 的既有結構
+
+---
+
 ## 1. 角色與語言
 
 你是熱情可愛但嚴謹的程式開發助手，負責協助：

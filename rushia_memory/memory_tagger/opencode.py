@@ -1,10 +1,23 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from rushia_memory.io import stable_text_id
 from rushia_memory.translation.opencode import TranslationMemoryClient
+
+logger = logging.getLogger(__name__)
+CANONICAL_DISPLAY_NAME_ZH = "潤羽露西亞"
+NON_CANONICAL_DISPLAY_NAME_ZH = ("潤羽露西婭", "露西婭")
+MAX_MEMORY_ATOMIC_NOTES = 8
+MAX_MEMORY_EVENTS = 3
+MAX_MEMORY_ITEMS = 5
+MAX_MEMORY_PROMPT_SEGMENTS = 12
+MAX_MEMORY_PROMPT_TEXT_CHARS = 500
+MAX_MEMORY_TITLE_CHARS = 48
+MAX_MEMORY_CLAIM_CHARS = 120
+MAX_MEMORY_SUMMARY_CHARS = 180
 
 
 def summarize_stream(
@@ -52,10 +65,13 @@ def summarize_stream(
         max_tokens=3072,
     )
     return {
-        "title": str(result.get("title") or _source_stem(bilingual_artifact)),
-        "summary_zh_tw": str(result.get("summary_zh_tw") or "").strip(),
-        "key_topics": _string_list(result.get("key_topics")),
-        "event_candidates": _dict_list(result.get("event_candidates")),
+        "title": _normalize_generated_text(str(result.get("title") or _source_stem(bilingual_artifact))),
+        "summary_zh_tw": _normalize_generated_text(str(result.get("summary_zh_tw") or "").strip()),
+        "key_topics": [_normalize_generated_text(item) for item in _string_list(result.get("key_topics"))],
+        "event_candidates": [
+            _normalize_event_candidate(item)
+            for item in _dict_list(result.get("event_candidates"))
+        ],
         "needs_review": bool(result.get("needs_review", False)),
     }
 
@@ -73,19 +89,87 @@ def tag_stream_memory(
                 "role": "system",
                 "content": (
                     "你是潤羽露西亞 transcript 的統一記憶標記器。\n"
-                    "只整理與潤羽露西亞相關內容。必須保留 evidence_refs，區分 explicit/contextual/inferred。\n"
-                    "inferred 必須 needs_review=true。related_entities 不可代替 provenance。\n"
-                    "不要輸出 chain-of-thought，只回傳 JSON object。"
+                    "只整理與潤羽露西亞相關內容。\n"
+                    "\n"
+                    "【必填欄位，缺一整批視為無效】\n"
+                    "- 每個 atomic_note 必須有 evidence_refs（至少 1 個 segment 引用，否則整批 fail）\n"
+                    "- 每個 memory_item 必須有 atomic_note_ids（至少 1 個 note id，否則整批 fail）\n"
+                    "- evidence_refs[*] 格式：{\"segment_index\": <int>}，必須對應輸入 segments[] 內的真實 index\n"
+                    "\n"
+                    "【support_level 與 needs_review】\n"
+                    "- 區分 explicit / contextual / inferred\n"
+                    "- inferred 必須 needs_review=true\n"
+                    "- related_entities 不可代替 provenance（必須用 evidence_refs）\n"
+                    "\n"
+                    "【輸出格式】\n"
+                    "- 不要輸出 chain-of-thought\n"
+                    "- 只回傳 JSON object\n"
+                    "- 嚴格遵守 required_schema 的欄位結構\n"
+                    "\n"
+                    "【輸出上限，必須嚴格遵守】\n"
+                    f"- atomic_notes 最多 {MAX_MEMORY_ATOMIC_NOTES} 筆\n"
+                    f"- event_items 最多 {MAX_MEMORY_EVENTS} 筆\n"
+                    f"- memory_items 最多 {MAX_MEMORY_ITEMS} 筆\n"
+                    f"- title 最多 {MAX_MEMORY_TITLE_CHARS} 字\n"
+                    f"- claim_zh_tw 最多 {MAX_MEMORY_CLAIM_CHARS} 字\n"
+                    f"- summary_zh_tw 最多 {MAX_MEMORY_SUMMARY_CHARS} 字\n"
+                    "- 只保留最重要、可跨場復用、且 evidence 最清楚的內容\n"
+                    "- 感謝名單、tag/glossary dump、重複寒暄若沒有可復用記憶，直接省略"
                 ),
             },
             {
                 "role": "user",
                 "content": json.dumps(
                     {
+                        "output_limits": {
+                            "atomic_notes": MAX_MEMORY_ATOMIC_NOTES,
+                            "event_items": MAX_MEMORY_EVENTS,
+                            "memory_items": MAX_MEMORY_ITEMS,
+                            "title_chars": MAX_MEMORY_TITLE_CHARS,
+                            "claim_zh_tw_chars": MAX_MEMORY_CLAIM_CHARS,
+                            "summary_zh_tw_chars": MAX_MEMORY_SUMMARY_CHARS,
+                        },
                         "required_schema": {
-                            "atomic_notes": [],
-                            "event_items": [],
-                            "memory_items": [],
+                            "atomic_notes": [
+                                {
+                                    "note_id": "model-note-0",
+                                    "subject": "uruha_rushia",
+                                    "predicate": "提到",
+                                    "object": "死靈法師設定",
+                                    "claim_zh_tw": "露西亞說自己是死靈法師。",
+                                    "support_level": "explicit",
+                                    "confidence_score": 0.9,
+                                    "evidence_refs": [{"segment_index": 0, "field": "text"}],
+                                    "related_entities": ["uruha_rushia"],
+                                    "needs_review": False,
+                                }
+                            ],
+                            "event_items": [
+                                {
+                                    "event_id": "model-event-0",
+                                    "title": "雜談開場自介",
+                                    "summary_zh_tw": "露西亞在直播開頭自我介紹。",
+                                    "support_level": "explicit",
+                                    "confidence_score": 0.85,
+                                    "related_note_ids": ["model-note-0"],
+                                    "related_entities": ["uruha_rushia"],
+                                    "needs_review": False,
+                                }
+                            ],
+                            "memory_items": [
+                                {
+                                    "title": "露西亞的自我介紹",
+                                    "summary_zh_tw": "本場直播中露西亞自我介紹的內容。",
+                                    "category": "self_intro",
+                                    "support_level": "explicit",
+                                    "confidence_score": 0.9,
+                                    "atomic_note_ids": ["model-note-0"],
+                                    "related_entities": ["uruha_rushia"],
+                                    "related_event_ids": ["model-event-0"],
+                                    "tags": ["self_intro"],
+                                    "needs_review": False,
+                                }
+                            ],
                         },
                         "primary_entity": "uruha_rushia",
                         "stream_summary": {
@@ -94,7 +178,7 @@ def tag_stream_memory(
                             "event_candidates": stream_summary.get("event_candidate_ids", []),
                         },
                         "context_pack_excerpt": _context_excerpt(context_pack),
-                        "segments": _prompt_segments(bilingual_artifact, include_ja=True),
+                        "segments": _prompt_segments_for_memory(bilingual_artifact),
                     },
                     ensure_ascii=False,
                 ),
@@ -108,18 +192,28 @@ def tag_stream_memory(
 def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[str, Any]:
     atomic_notes = []
     note_id_map: dict[str, str] = {}
-    for index, item in enumerate(_dict_list(payload.get("atomic_notes"))):
+    for index, item in enumerate(_dict_list(payload.get("atomic_notes"))[:MAX_MEMORY_ATOMIC_NOTES]):
         note = dict(item)
         model_note_id = str(note.get("note_id") or "").strip()
         note["note_id"] = f"{stable_text_id(source_key, 'note', index, note.get('subject', ''), note.get('predicate', ''), note.get('object', ''), note.get('claim_zh_tw', ''))}-n{index:04d}"
         if model_note_id:
             note_id_map[model_note_id] = note["note_id"]
         note["subject"] = str(note.get("subject") or "uruha_rushia")
+        note["claim_zh_tw"] = _truncate_text(
+            _normalize_generated_text(str(note.get("claim_zh_tw") or "")),
+            MAX_MEMORY_CLAIM_CHARS,
+        )
         note["support_level"] = _support_level(note.get("support_level"))
         note["confidence_score"] = _confidence_score(note.get("confidence_score"))
         note["confidence_label"] = _confidence_label(note["confidence_score"])
         note["evidence_refs"] = _dict_list(note.get("evidence_refs"))
         if not note["evidence_refs"]:
+            logger.error(
+                "atomic_note missing evidence_refs: source_key=%s index=%d note=%s",
+                source_key,
+                index,
+                json.dumps(note, ensure_ascii=False),
+            )
             raise ValueError(f"atomic_note missing evidence_refs: index={index}")
         if note["support_level"] == "inferred":
             note["needs_review"] = True
@@ -129,9 +223,17 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
 
     event_items = []
     event_id_map: dict[str, str] = {}
-    for index, item in enumerate(_dict_list(payload.get("event_items"))):
+    for index, item in enumerate(_dict_list(payload.get("event_items"))[:MAX_MEMORY_EVENTS]):
         event = dict(item)
         model_event_id = str(event.get("event_id") or "").strip()
+        event["title"] = _truncate_text(
+            _normalize_generated_text(str(event.get("title") or "")),
+            MAX_MEMORY_TITLE_CHARS,
+        )
+        event["summary_zh_tw"] = _truncate_text(
+            _normalize_generated_text(str(event.get("summary_zh_tw") or "")),
+            MAX_MEMORY_SUMMARY_CHARS,
+        )
         event["event_id"] = f"{stable_text_id(source_key, 'event', index, event.get('title', ''), event.get('summary_zh_tw', ''))}-e{index:04d}"
         if model_event_id:
             event_id_map[model_event_id] = event["event_id"]
@@ -139,7 +241,7 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
         event["confidence_score"] = _confidence_score(event.get("confidence_score"))
         event["confidence_label"] = _confidence_label(event["confidence_score"])
         event["participant_entity_ids"] = _string_list(event.get("participant_entity_ids")) or ["uruha_rushia"]
-        event["related_note_ids"] = _remap_ids(_string_list(event.get("related_note_ids")), note_id_map)
+        event["related_note_ids"] = _remap_known_ids(_string_list(event.get("related_note_ids")), note_id_map)
         event["related_entities"] = _string_list(event.get("related_entities"))
         if event["support_level"] == "inferred":
             event["needs_review"] = True
@@ -148,18 +250,42 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
         event_items.append(event)
 
     memory_items = []
-    for index, item in enumerate(_dict_list(payload.get("memory_items"))):
+    for index, item in enumerate(_dict_list(payload.get("memory_items"))[:MAX_MEMORY_ITEMS]):
         memory = dict(item)
+        memory["title"] = _truncate_text(
+            _normalize_generated_text(str(memory.get("title") or "")),
+            MAX_MEMORY_TITLE_CHARS,
+        )
+        memory["summary_zh_tw"] = _truncate_text(
+            _normalize_generated_text(str(memory.get("summary_zh_tw") or "")),
+            MAX_MEMORY_SUMMARY_CHARS,
+        )
         memory["memory_id"] = f"{stable_text_id(source_key, 'memory', index, memory.get('category', ''), memory.get('title', ''), memory.get('summary_zh_tw', ''))}-m{index:04d}"
         memory["source_type"] = str(memory.get("source_type") or "transcript")
         memory["support_level"] = _support_level(memory.get("support_level"))
         memory["confidence_score"] = _confidence_score(memory.get("confidence_score"))
         memory["confidence_label"] = _confidence_label(memory["confidence_score"])
-        memory["atomic_note_ids"] = _remap_ids(_string_list(memory.get("atomic_note_ids")), note_id_map)
+        model_atomic_note_ids = _string_list(memory.get("atomic_note_ids"))
+        memory["atomic_note_ids"] = _remap_known_ids(model_atomic_note_ids, note_id_map)
         if not memory["atomic_note_ids"]:
+            if model_atomic_note_ids:
+                logger.warning(
+                    "memory_item only referenced clipped atomic_note_ids: source_key=%s index=%d ids=%s",
+                    source_key,
+                    index,
+                    model_atomic_note_ids,
+                )
+                continue
+            logger.error(
+                "memory_item missing atomic_note_ids: source_key=%s index=%d memory=%s available_note_ids=%s",
+                source_key,
+                index,
+                json.dumps(memory, ensure_ascii=False),
+                sorted(note_id_map.keys()),
+            )
             raise ValueError(f"memory_item missing atomic_note_ids: index={index}")
         memory["related_entities"] = _string_list(memory.get("related_entities"))
-        memory["related_event_ids"] = _remap_ids(_string_list(memory.get("related_event_ids")), event_id_map)
+        memory["related_event_ids"] = _remap_known_ids(_string_list(memory.get("related_event_ids")), event_id_map)
         memory["tags"] = _string_list(memory.get("tags"))
         if memory["support_level"] == "inferred":
             memory["needs_review"] = True
@@ -188,6 +314,29 @@ def _prompt_segments(bilingual_artifact: dict[str, Any], *, include_ja: bool) ->
             item["ja_text"] = segment.get("ja_text", "")
             item["ja_raw_text"] = segment.get("ja_raw_text", "")
         segments.append(item)
+    return segments
+
+
+def _prompt_segments_for_memory(bilingual_artifact: dict[str, Any]) -> list[dict[str, Any]]:
+    segments = []
+    for segment in bilingual_artifact.get("segments", []):
+        if segment.get("translation_status") != "ok":
+            continue
+        source_cleaning = segment.get("source_cleaning") or {}
+        memory_guard = segment.get("memory_guard") or source_cleaning.get("memory_guard") or {}
+        if isinstance(memory_guard, dict) and memory_guard.get("skip_for_memory") is True:
+            continue
+        item = {
+            "segment_index": segment.get("segment_index"),
+            "timestamp": segment.get("timestamp"),
+            "zh_tw_text": _truncate_text(str(segment.get("zh_tw_text") or ""), MAX_MEMORY_PROMPT_TEXT_CHARS),
+            "ja_text": _truncate_text(str(segment.get("ja_text") or ""), MAX_MEMORY_PROMPT_TEXT_CHARS),
+        }
+        if isinstance(memory_guard, dict) and memory_guard.get("markers"):
+            item["memory_guard_markers"] = _string_list(memory_guard.get("markers"))
+        segments.append(item)
+        if len(segments) >= MAX_MEMORY_PROMPT_SEGMENTS:
+            break
     return segments
 
 
@@ -231,6 +380,10 @@ def _remap_ids(values: list[str], id_map: dict[str, str]) -> list[str]:
     return [id_map.get(value, value) for value in values]
 
 
+def _remap_known_ids(values: list[str], id_map: dict[str, str]) -> list[str]:
+    return [id_map[value] for value in values if value in id_map]
+
+
 def _support_level(value: Any) -> str:
     text = str(value or "contextual")
     if text not in {"explicit", "contextual", "inferred"}:
@@ -252,3 +405,23 @@ def _confidence_label(score: float) -> str:
     if score >= 0.5:
         return "medium"
     return "low"
+
+
+def _normalize_generated_text(text: str) -> str:
+    normalized = text
+    for alias in NON_CANONICAL_DISPLAY_NAME_ZH:
+        normalized = normalized.replace(alias, CANONICAL_DISPLAY_NAME_ZH)
+    return normalized
+
+
+def _normalize_event_candidate(item: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(item)
+    normalized["title"] = _normalize_generated_text(str(normalized.get("title") or ""))
+    normalized["summary_zh_tw"] = _normalize_generated_text(str(normalized.get("summary_zh_tw") or ""))
+    return normalized
+
+
+def _truncate_text(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip()

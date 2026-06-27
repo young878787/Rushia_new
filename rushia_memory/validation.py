@@ -7,6 +7,8 @@ from rushia_memory.io import read_json
 from rushia_memory.schemas import SCHEMA_VERSION
 
 
+CANONICAL_DISPLAY_NAME_ZH = "潤羽露西亞"
+NON_CANONICAL_PRIMARY_ENTITY_NAMES = ("潤羽露西婭", "露西婭")
 REQUIRED_INDEX_ARTIFACTS = {
     "entity_index": "entity_index.json",
     "event_index": "event_index.json",
@@ -23,8 +25,8 @@ REQUIRED_INDEX_ARTIFACTS = {
 def validate_translation_memory_outputs(
     *,
     report_path: str | Path = "reports/translation_memory_sample_report.json",
-    translated_dir: str | Path = "data_translated/雜談",
-    memory_dir: str | Path = "data_memory/雜談",
+    translated_dir: str | Path = "data_translated",
+    memory_dir: str | Path = "data_memory",
     index_dir: str | Path = "data_memory/index",
     review_highlights_path: str | Path = "reports/review_highlights.json",
 ) -> dict[str, Any]:
@@ -32,17 +34,24 @@ def validate_translation_memory_outputs(
     report = _read_required_json(report_path, issues, "translation_memory_sample_report")
     if report:
         _validate_root(report, "translation_memory_sample_report", str(report_path), issues)
-        if "overall_status" not in report:
-            _issue(issues, str(report_path), "missing overall_status")
+        _validate_report(report, Path(report_path), issues)
 
-    for path in sorted(Path(translated_dir).glob("*.bilingual.json")):
+    summaries: dict[str, dict[str, Any]] = {}
+    for path in sorted(Path(translated_dir).rglob("*.bilingual.json")):
         _validate_bilingual(read_json(path), str(path), issues)
 
-    for path in sorted(Path(memory_dir).glob("*.stream_summary.json")):
-        _validate_stream_summary(read_json(path), str(path), issues)
+    for path in sorted(Path(memory_dir).rglob("*.stream_summary.json")):
+        data = read_json(path)
+        _validate_stream_summary(data, str(path), issues)
+        summaries[str(path.resolve())] = data
 
-    for path in sorted(Path(memory_dir).glob("*.memory.json")):
-        _validate_stream_memory(read_json(path), str(path), issues)
+    memories: list[tuple[Path, dict[str, Any]]] = []
+    for path in sorted(Path(memory_dir).rglob("*.memory.json")):
+        data = read_json(path)
+        _validate_stream_memory(data, str(path), issues)
+        memories.append((path, data))
+
+    _validate_summary_memory_alignment(summaries, memories, issues)
 
     _validate_index_artifacts(Path(index_dir), issues)
 
@@ -90,11 +99,55 @@ def _validate_bilingual(data: dict[str, Any], path: str, issues: list[dict[str, 
             _issue(issues, segment_path, "ok translation requires zh_tw_text")
 
 
+def _validate_report(data: dict[str, Any], path: Path, issues: list[dict[str, str]]) -> None:
+    for field in ("overall_status", "ready_for_downstream", "retry_recommended", "retry_candidates_path"):
+        if field not in data:
+            _issue(issues, str(path), f"missing {field}")
+    if (
+        data.get("overall_status") == "ready"
+        and data.get("ready_for_downstream") is not True
+    ):
+        _issue(issues, str(path), "ready report must be ready_for_downstream")
+    if data.get("dry_run") is True and data.get("ready_for_downstream") is True:
+        _issue(issues, str(path), "dry_run report cannot be ready_for_downstream")
+    retry_candidates_ref = str(data.get("retry_candidates_path") or "").strip()
+    if not retry_candidates_ref:
+        return
+    retry_candidates_path = Path(_resolve_reference_path(path, retry_candidates_ref))
+    retry_candidates = _read_required_json(retry_candidates_path, issues, "translation_memory_retry_candidates")
+    if not retry_candidates:
+        return
+    _validate_root(retry_candidates, "translation_memory_retry_candidates", str(retry_candidates_path), issues)
+    items = _dict_list(retry_candidates.get("items"))
+    if retry_candidates.get("retry_candidate_count") != len(items):
+        _issue(issues, str(retry_candidates_path), "retry_candidate_count mismatch")
+    if data.get("retry_recommended") is True and not items:
+        _issue(issues, str(retry_candidates_path), "retry_recommended report requires retry candidates")
+    for index, item in enumerate(items):
+        item_path = f"{retry_candidates_path}#items[{index}]"
+        for field in ("source_path", "failed_stages", "reason", "translation_status_counts", "summary_status", "memory_status", "stage_errors"):
+            if field not in item:
+                _issue(issues, item_path, f"missing {field}")
+        if not _string_list(item.get("failed_stages")):
+            _issue(issues, item_path, "missing failed_stages")
+
+
 def _validate_stream_summary(data: dict[str, Any], path: str, issues: list[dict[str, str]]) -> None:
     _validate_root(data, "stream_summary", path, issues)
-    for field in ("source_path", "bilingual_path", "input_fingerprint", "summary_id", "prompt_version"):
+    for field in ("source_path", "bilingual_path", "input_fingerprint", "summary_id", "prompt_version", "review_status"):
         if not data.get(field):
             _issue(issues, path, f"missing {field}")
+    _validate_stage_errors(data, path, issues)
+    _validate_generated_text_fields(
+        data,
+        path,
+        [
+            ("title", data.get("title")),
+            ("summary_zh_tw", data.get("summary_zh_tw")),
+            ("key_topics", data.get("key_topics")),
+        ],
+        issues,
+    )
 
 
 def _validate_stream_memory(data: dict[str, Any], path: str, issues: list[dict[str, str]]) -> None:
@@ -104,6 +157,7 @@ def _validate_stream_memory(data: dict[str, Any], path: str, issues: list[dict[s
             _issue(issues, path, f"missing {field}")
     if not _dict_list(data.get("provenance_refs")):
         _issue(issues, path, "missing provenance_refs")
+    _validate_stage_errors(data, path, issues)
 
     note_ids = set()
     for index, note in enumerate(_dict_list(data.get("atomic_notes"))):
@@ -117,6 +171,28 @@ def _validate_stream_memory(data: dict[str, Any], path: str, issues: list[dict[s
             _issue(issues, note_path, "missing evidence_refs")
         if note.get("support_level") == "inferred" and note.get("needs_review") is not True:
             _issue(issues, note_path, "inferred note must need review")
+        _validate_generated_text_fields(
+            data,
+            note_path,
+            [("claim_zh_tw", note.get("claim_zh_tw"))],
+            issues,
+        )
+
+    event_ids = set()
+    for index, event in enumerate(_dict_list(data.get("event_items"))):
+        event_path = f"{path}#event_items[{index}]"
+        event_id = str(event.get("event_id") or "").strip()
+        if event_id:
+            event_ids.add(event_id)
+        _validate_generated_text_fields(
+            data,
+            event_path,
+            [
+                ("title", event.get("title")),
+                ("summary_zh_tw", event.get("summary_zh_tw")),
+            ],
+            issues,
+        )
 
     for index, memory in enumerate(_dict_list(data.get("memory_items"))):
         memory_path = f"{path}#memory_items[{index}]"
@@ -128,6 +204,45 @@ def _validate_stream_memory(data: dict[str, Any], path: str, issues: list[dict[s
                 _issue(issues, memory_path, f"atomic_note_id not found: {note_id}")
         if memory.get("support_level") == "inferred" and memory.get("needs_review") is not True:
             _issue(issues, memory_path, "inferred memory must need review")
+        for event_id in _string_list(memory.get("related_event_ids")):
+            if event_id not in event_ids:
+                _issue(issues, memory_path, f"related_event_id not found: {event_id}")
+        _validate_generated_text_fields(
+            data,
+            memory_path,
+            [("title", memory.get("title"))],
+            issues,
+        )
+
+
+def _validate_summary_memory_alignment(
+    summaries: dict[str, dict[str, Any]],
+    memories: list[tuple[Path, dict[str, Any]]],
+    issues: list[dict[str, str]],
+) -> None:
+    for memory_path, memory in memories:
+        summary_ref = str(memory.get("stream_summary_path") or "").strip()
+        if not summary_ref:
+            continue
+        summary_path = _resolve_reference_path(memory_path, summary_ref)
+        summary = summaries.get(summary_path)
+        if summary is None:
+            _issue(issues, str(memory_path), f"stream_summary_path not found: {summary_ref}")
+            continue
+        summary_event_ids = _string_list(summary.get("event_candidate_ids"))
+        memory_event_ids = [
+            str(item.get("event_id") or "").strip()
+            for item in _dict_list(memory.get("event_items"))
+            if str(item.get("event_id") or "").strip()
+        ]
+        if not memory_event_ids:
+            continue
+        if summary_event_ids != memory_event_ids:
+            _issue(
+                issues,
+                str(memory_path),
+                f"event_candidate_ids mismatch: summary={summary_event_ids} memory={memory_event_ids}",
+            )
 
 
 def _validate_index_artifacts(index_dir: Path, issues: list[dict[str, str]]) -> None:
@@ -136,6 +251,8 @@ def _validate_index_artifacts(index_dir: Path, issues: list[dict[str, str]]) -> 
         data = _read_required_json(path, issues, artifact_type)
         if data:
             _validate_root(data, artifact_type, str(path), issues)
+            if artifact_type == "entity_index":
+                _validate_entity_index(data, str(path), issues)
     merge_decisions = index_dir / "merge_decisions.json"
     if merge_decisions.exists():
         data = read_json(merge_decisions)
@@ -144,10 +261,67 @@ def _validate_index_artifacts(index_dir: Path, issues: list[dict[str, str]]) -> 
                 _issue(issues, f"{merge_decisions}#decisions[{index}]", "resolver must be deterministic")
 
 
+def _validate_entity_index(data: dict[str, Any], path: str, issues: list[dict[str, str]]) -> None:
+    for index, entity in enumerate(_dict_list(data.get("entities"))):
+        entity_path = f"{path}#entities[{index}]"
+        if not str(entity.get("entity_id") or "").strip():
+            _issue(issues, entity_path, "missing entity_id")
+        if _string_list(entity.get("source_paths")) and not any(
+            _string_list(entity.get(field))
+            for field in ("atomic_note_ids", "event_ids", "memory_ids")
+        ):
+            _issue(issues, entity_path, "entity has no linked note/event/memory ids")
+
+
 def _dict_list(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _resolve_reference_path(base_path: Path, reference: str) -> str:
+    reference_path = Path(reference)
+    if reference_path.is_absolute():
+        return str(reference_path.resolve())
+    if reference_path.exists():
+        return str(reference_path.resolve())
+    return str((base_path.parent / reference_path).resolve())
+
+
+def _validate_stage_errors(data: dict[str, Any], path: str, issues: list[dict[str, str]]) -> None:
+    stage_errors = _string_list(data.get("stage_errors"))
+    if any("memory_tagger_failed" in item for item in stage_errors):
+        _issue(issues, path, "memory_tagger_failed stage error present")
+
+
+def _validate_generated_text_fields(
+    data: dict[str, Any],
+    path: str,
+    fields: list[tuple[str, Any]],
+    issues: list[dict[str, str]],
+) -> None:
+    if str(data.get("display_name_zh") or "").strip() != CANONICAL_DISPLAY_NAME_ZH:
+        return
+    for field_name, value in fields:
+        for text in _text_values(value):
+            for alias in NON_CANONICAL_PRIMARY_ENTITY_NAMES:
+                if alias in text:
+                    _issue(issues, path, f"non-canonical primary entity name in {field_name}: {alias}")
+                    break
+
+
+def _text_values(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [str(item) for item in value if str(item).strip()]
+    return []
 
 
 def _issue(issues: list[dict[str, str]], path: str, message: str) -> None:

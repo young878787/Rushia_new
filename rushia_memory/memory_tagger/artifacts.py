@@ -58,6 +58,7 @@ def build_stream_summary_artifact(
         "event_candidate_ids": event_candidate_ids,
         "translated_segment_count": len(translated_segments),
         "needs_review": bool(summary_payload.get("needs_review", not translated_segments)),
+        "review_status": "pending",
     }
 
 

@@ -27,27 +27,56 @@ control keys are still accepted as fallbacks during migration.
 
 ## Commands
 
-Dry-run sample, no OpenCode calls:
+Canonical package CLI:
 
 ```powershell
-python scripts\run_translation_memory_sample.py --dry-run --limit-files 1 --limit-segments 1
+python -m rushia_memory run --input-dir data_cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
 ```
 
-Live sample, requires `OPENCODE_GO_API_KEY`:
+Repo-root convenience wrapper:
 
 ```powershell
-python scripts\run_translation_memory_sample.py --limit-files 1 --limit-segments 1
+python translation_memory_pipeline.py --input-dir data_cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
 ```
+
+Runtime reports default to `logs/translation_memory/<run_id>/` and the terminal
+stays compact by default: a visible `tqdm` progress bar plus the final summary.
+Use `--no-progress` when you want a fully quiet run, or override paths with
+`--report-path` / `--manifest-path` / `--review-highlights-json-path` /
+`--review-highlights-md-path`.
+
+Live 5-file full workflow sample, requires `OPENCODE_GO_API_KEY`:
+
+```powershell
+python -m rushia_memory run --input-dir data_cleaned --category 雜談 --limit-files 5
+```
+
+Use `--limit-segments-per-file` for human-friendly sampling across several
+files. Use `--limit-segments` only for cheaper global segment-level probes.
+Omit both segment limits when the goal is to review complete per-file
+translation, stream summary, and memory tagging quality.
 
 Probe live OpenCode auth and JSON contract:
 
 ```powershell
-python scripts\probe_translation_memory_opencode.py
+python -m rushia_memory probe
 ```
 
 Validate generated artifacts:
 
 ```powershell
+python -m rushia_memory validate
+```
+
+By default, `validate` reads the latest run report from
+`logs/translation_memory/`. Use `--run-id <id>` or explicit `--report-path`
+when you want to validate a specific run.
+
+Legacy compatibility wrappers remain available:
+
+```powershell
+python scripts\run_translation_memory_sample.py --dry-run --limit-files 1
+python scripts\probe_translation_memory_opencode.py
 python scripts\validate_translation_memory_outputs.py
 ```
 
@@ -65,9 +94,11 @@ Generated files are ignored by Git:
 - `data_memory/雜談/*.stream_summary.json`
 - `data_memory/雜談/*.memory.json`
 - `data_memory/index/*.json`
-- `reports/translation_memory_sample_report.json`
-- `reports/review_highlights.json`
-- `reports/review_highlights.md`
+- `logs/translation_memory/<run_id>/translation_memory_sample_report.json`
+- `logs/translation_memory/<run_id>/input_manifest.json`
+- `logs/translation_memory/<run_id>/review_highlights.json`
+- `logs/translation_memory/<run_id>/review_highlights.md`
+- `logs/translation_memory/<run_id>/pipeline_log.jsonl`
 
 Dry-run artifacts use `translation_status="skipped"` and must not be treated as
 completed translation. Live provider failures are written as `translation_status="failed"`
