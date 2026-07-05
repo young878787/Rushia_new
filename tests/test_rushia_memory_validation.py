@@ -24,6 +24,31 @@ class RushiaMemoryValidationTests(unittest.TestCase):
         )
 
         self.assertEqual(artifact["review_status"], "pending")
+        self.assertEqual(artifact["selected_segment_count"], 0)
+        self.assertEqual(artifact["translated_ok_segment_count"], 0)
+        self.assertEqual(artifact["translated_segment_count"], 0)
+
+    def test_stream_summary_artifact_exposes_selected_and_ok_segment_counts(self) -> None:
+        artifact = build_stream_summary_artifact(
+            {
+                "source_path": "data_cleaned/雜談/sample.json",
+                "input_fingerprint": "sha256:test",
+                "provider": "opencode",
+                "model": "test-model",
+                "reasoning_mode": "disabled",
+                "segments": [
+                    {"translation_status": "ok"},
+                    {"translation_status": "needs_review"},
+                    {"translation_status": "ok"},
+                ],
+            },
+            output_path="data_translated/雜談/sample.bilingual.json",
+            summary_payload={"title": "sample"},
+        )
+
+        self.assertEqual(artifact["selected_segment_count"], 3)
+        self.assertEqual(artifact["translated_ok_segment_count"], 2)
+        self.assertEqual(artifact["translated_segment_count"], 2)
 
     def test_validator_accepts_minimal_dry_run_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,6 +183,32 @@ class RushiaMemoryValidationTests(unittest.TestCase):
 
         self.assertFalse(result["ok"])
         self.assertTrue(any(issue["message"] == "missing review_status" for issue in result["issues"]))
+
+    def test_validator_rejects_summary_with_misaligned_segment_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self._run_minimal_validation(
+                root,
+                summary_overrides={
+                    "translated_segment_count": 3,
+                    "translated_ok_segment_count": 2,
+                    "selected_segment_count": 2,
+                },
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(
+            any(
+                issue["message"] == "translated_ok_segment_count must match translated_segment_count"
+                for issue in result["issues"]
+            )
+        )
+        self.assertTrue(
+            any(
+                issue["message"] == "selected_segment_count cannot be smaller than translated_segment_count"
+                for issue in result["issues"]
+            )
+        )
 
     def test_validator_rejects_event_candidate_ids_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

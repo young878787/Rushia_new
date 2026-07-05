@@ -23,10 +23,61 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
 
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(conflicts[0]["subject"], "uruha_rushia")
-        self.assertEqual(conflicts[0]["predicate"], "likes_food")
+        self.assertEqual(conflicts[0]["predicate"], "preference")
         self.assertEqual(conflicts[0]["candidates"], ["ice cream", "sweet curry"])
         self.assertEqual(conflicts[0]["needs_human_review"], True)
         self.assertEqual(len(artifacts["review_queue"]["items"]), 1)
+
+    def test_generic_transcript_only_predicate_does_not_create_conflict_queue_noise(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "提及", "深夜時段", support_level="explicit"),
+                        self._note("n2", "uruha_rushia", "提及", "逆流性食道炎", support_level="explicit"),
+                    ]
+                )
+            ]
+        )
+
+        self.assertEqual(artifacts["conflict_queue"]["items"], [])
+        self.assertEqual(artifacts["review_queue"]["items"], [])
+
+    def test_generic_predicate_with_mixed_support_levels_still_creates_conflict(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "提及", "深夜時段", support_level="explicit"),
+                        self._note("n2", "uruha_rushia", "提及", "逆流性食道炎", support_level="inferred"),
+                    ]
+                )
+            ]
+        )
+
+        conflicts = artifacts["conflict_queue"]["items"]
+
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["conflict_type"], "support_conflict")
+        self.assertEqual(conflicts[0]["predicate"], "mentions")
+
+    def test_role_predicate_conflict_still_queues_without_support_level_difference(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "role", "necromancer", support_level="explicit"),
+                        self._note("n2", "uruha_rushia", "role", "princess", support_level="explicit"),
+                    ]
+                )
+            ]
+        )
+
+        conflicts = artifacts["conflict_queue"]["items"]
+
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["conflict_type"], "role_conflict")
+        self.assertEqual(conflicts[0]["candidates"], ["necromancer", "princess"])
 
     def test_kg_preview_only_uses_atomic_notes_with_spo(self) -> None:
         artifacts = build_global_index_artifacts(
@@ -46,6 +97,9 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
         self.assertEqual(len(triples), 1)
         self.assertEqual(triples[0]["note_id"], "n1")
         self.assertEqual(triples[0]["object"], "necromancer")
+        self.assertEqual(triples[0]["predicate"], "role")
+        self.assertEqual(triples[0]["predicate_raw"], "role")
+        self.assertEqual(triples[0]["relation_type"], "role")
 
     def test_duplicate_memory_does_not_duplicate_index(self) -> None:
         memory_item = {
@@ -71,6 +125,59 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
         self.assertEqual(len(memory_index), 1)
         self.assertEqual(memory_index[0]["memory_ids"], ["m1"])
         self.assertEqual(decisions[0]["merged_from"], ["m1"])
+
+    def test_memory_index_preserves_persona_retrieval_fields(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m1",
+                            "category": "relationship",
+                            "title": "與寶鐘瑪琳的逆流性食道炎共鳴",
+                            "summary_zh_tw": "潤羽露西亞觀看寶鐘瑪琳直播後，提到自己也曾有逆流性食道炎。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.8,
+                            "atomic_note_ids": ["n1"],
+                            "related_event_ids": ["e1"],
+                            "related_entities": ["寶鐘瑪琳"],
+                            "tags": ["health", "relationship"],
+                        }
+                    ],
+                )
+            ]
+        )
+
+        memory = artifacts["memory_index"]["memory_index"][0]
+
+        self.assertEqual(memory["summary_zh_tw"], "潤羽露西亞觀看寶鐘瑪琳直播後，提到自己也曾有逆流性食道炎。")
+        self.assertEqual(memory["related_entities"], ["houshou_marine"])
+        self.assertEqual(memory["tags"], ["health", "relationship"])
+        self.assertEqual(memory["stability_levels"], ["event_scoped"])
+
+    def test_invalid_category_is_normalized_to_uncertain_in_memory_index(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m1",
+                            "category": "self_intro",
+                            "title": "自我介紹",
+                            "support_level": "explicit",
+                            "confidence_score": 0.8,
+                            "atomic_note_ids": ["n1"],
+                        }
+                    ]
+                )
+            ]
+        )
+
+        memory_index = artifacts["memory_index"]["memory_index"]
+
+        self.assertEqual(len(memory_index), 1)
+        self.assertEqual(memory_index[0]["category"], "uncertain")
+        self.assertIn("category_title|uncertain|", memory_index[0]["merge_group_key"])
 
     def test_human_review_log_empty_schema_is_written(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -184,9 +291,93 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
         self.assertEqual(entities["fandead_audience"]["atomic_note_ids"], ["n1"])
         self.assertEqual(entities["fandead_audience"]["event_ids"], ["e1"])
         self.assertEqual(entities["fandead_audience"]["memory_ids"], ["m1"])
-        self.assertEqual(entities["pekora"]["event_ids"], ["e1"])
-        self.assertEqual(entities["pekora"]["atomic_note_ids"], [])
-        self.assertEqual(entities["pekora"]["memory_ids"], [])
+        self.assertEqual(entities["usada_pekora"]["event_ids"], ["e1"])
+        self.assertEqual(entities["usada_pekora"]["atomic_note_ids"], [])
+        self.assertEqual(entities["usada_pekora"]["memory_ids"], [])
+
+    def test_entity_index_canonicalizes_display_names_and_preserves_aliases(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note(
+                            "n1",
+                            "潤羽露西亞",
+                            "提到",
+                            "寶鐘瑪琳因蟲子引發逆流性食道炎",
+                        )
+                    ],
+                    event_items=[
+                        {
+                            "event_id": "e1",
+                            "title": "談論寶鐘瑪琳",
+                            "summary_zh_tw": "露西亞談到寶鐘瑪琳。",
+                            "related_entities": ["寶鐘瑪琳"],
+                            "related_note_ids": ["n1"],
+                        }
+                    ],
+                )
+            ]
+        )
+
+        entities = {item["entity_id"]: item for item in artifacts["entity_index"]["entities"]}
+        events = artifacts["event_index"]["event_index"]
+        triples = artifacts["kg_triples_preview"]["items"]
+
+        self.assertIn("houshou_marine", entities)
+        self.assertIn("寶鐘瑪琳", entities["houshou_marine"]["aliases"])
+        self.assertEqual(events[0]["participant_entity_ids"], ["uruha_rushia", "houshou_marine"])
+        self.assertEqual(triples[0]["subject"], "uruha_rushia")
+        self.assertEqual(triples[0]["predicate"], "mentions")
+
+    def test_persona_sensitive_relationship_memory_goes_to_review_queue(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m1",
+                            "category": "relationship",
+                            "title": "與寶鐘瑪琳的逆流性食道炎共鳴",
+                            "summary_zh_tw": "這是一筆健康與關係記憶。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.8,
+                            "atomic_note_ids": ["n1"],
+                            "related_entities": ["寶鐘瑪琳"],
+                        }
+                    ]
+                )
+            ]
+        )
+
+        reviews = artifacts["review_queue"]["items"]
+
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["review_type"], "persona_sensitive_memory")
+
+    def test_single_source_stable_profile_goes_to_persona_promotion_review(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m1",
+                            "category": "stable_profile",
+                            "title": "死靈法師設定",
+                            "summary_zh_tw": "潤羽露西亞以死靈法師設定介紹自己。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "atomic_note_ids": ["n1"],
+                        }
+                    ]
+                )
+            ]
+        )
+
+        reviews = artifacts["review_queue"]["items"]
+
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0]["review_type"], "persona_promotion_review")
 
     def _memory_artifact(
         self,

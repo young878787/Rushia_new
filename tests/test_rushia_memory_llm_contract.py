@@ -305,6 +305,7 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertNotIn("ja_raw_text", user_payload["segments"][0])
         self.assertLessEqual(len(user_payload["segments"][0]["ja_text"]), MAX_MEMORY_PROMPT_TEXT_CHARS)
         self.assertLessEqual(len(user_payload["segments"][0]["zh_tw_text"]), MAX_MEMORY_PROMPT_TEXT_CHARS)
+        self.assertEqual(user_payload["required_schema"]["memory_items"][0]["category"], "stable_profile")
 
     def test_normalize_memory_payload_clamps_counts_and_text_lengths(self) -> None:
         payload = {
@@ -352,6 +353,82 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         for memory in normalized["memory_items"]:
             for note_id in memory["atomic_note_ids"]:
                 self.assertIn(note_id, note_ids)
+
+    def test_normalize_memory_payload_normalizes_unknown_category_to_uncertain(self) -> None:
+        payload = {
+            "atomic_notes": [
+                {
+                    "note_id": "model-note",
+                    "subject": "uruha_rushia",
+                    "predicate": "mentions",
+                    "object": "stream topic",
+                    "claim_zh_tw": "潤羽露西亞提到直播主題。",
+                    "support_level": "explicit",
+                    "confidence_score": 0.9,
+                    "evidence_refs": [{"segment_index": 0}],
+                }
+            ],
+            "memory_items": [
+                {
+                    "category": "self_intro",
+                    "title": "直播主題",
+                    "summary_zh_tw": "潤羽露西亞提到直播主題。",
+                    "atomic_note_ids": ["model-note"],
+                }
+            ],
+        }
+
+        normalized = normalize_memory_payload(payload, "sample")
+
+        self.assertEqual(normalized["memory_items"][0]["category"], "uncertain")
+        self.assertTrue(normalized["memory_items"][0]["needs_review"])
+
+    def test_normalize_memory_payload_canonicalizes_related_entity_ids(self) -> None:
+        payload = {
+            "atomic_notes": [
+                {
+                    "note_id": "model-note",
+                    "subject": "潤羽露西亞",
+                    "predicate": "提到",
+                    "object": "寶鐘瑪琳",
+                    "claim_zh_tw": "潤羽露西亞提到寶鐘瑪琳。",
+                    "support_level": "explicit",
+                    "confidence_score": 0.9,
+                    "evidence_refs": [{"segment_index": 0}],
+                    "related_entities": ["寶鐘瑪琳"],
+                }
+            ],
+            "event_items": [
+                {
+                    "event_id": "model-event",
+                    "title": "談論寶鐘瑪琳",
+                    "summary_zh_tw": "潤羽露西亞談到寶鐘瑪琳。",
+                    "related_note_ids": ["model-note"],
+                    "related_entities": ["寶鐘瑪琳"],
+                }
+            ],
+            "memory_items": [
+                {
+                    "category": "relationship",
+                    "title": "與寶鐘瑪琳的互動",
+                    "summary_zh_tw": "潤羽露西亞提到寶鐘瑪琳。",
+                    "support_level": "explicit",
+                    "confidence_score": 0.9,
+                    "atomic_note_ids": ["model-note"],
+                    "related_event_ids": ["model-event"],
+                    "related_entities": ["寶鐘瑪琳"],
+                }
+            ],
+        }
+
+        normalized = normalize_memory_payload(payload, "sample")
+
+        self.assertEqual(normalized["atomic_notes"][0]["subject"], "uruha_rushia")
+        self.assertEqual(normalized["atomic_notes"][0]["related_entities"], ["houshou_marine"])
+        self.assertEqual(normalized["event_items"][0]["participant_entity_ids"], ["houshou_marine", "uruha_rushia"])
+        self.assertEqual(normalized["memory_items"][0]["related_entities"], ["houshou_marine"])
+        self.assertTrue(normalized["memory_items"][0]["needs_review"])
+        self.assertFalse(normalized["memory_items"][0]["graph_ready"])
 
 
 if __name__ == "__main__":

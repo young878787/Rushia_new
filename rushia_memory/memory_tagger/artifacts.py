@@ -28,8 +28,9 @@ def build_stream_summary_artifact(
     summary_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     source_stem = _source_stem(bilingual_artifact)
+    selected_segments = [segment for segment in bilingual_artifact.get("segments", []) if isinstance(segment, dict)]
     translated_segments = [
-        segment for segment in bilingual_artifact.get("segments", []) if segment.get("translation_status") == "ok"
+        segment for segment in selected_segments if segment.get("translation_status") == "ok"
     ]
     summary_payload = summary_payload or {}
     event_candidates = summary_payload.get("event_candidates") or []
@@ -56,6 +57,8 @@ def build_stream_summary_artifact(
         "summary_zh_tw": str(summary_payload.get("summary_zh_tw") or ""),
         "key_topics": [str(item) for item in summary_payload.get("key_topics", []) if str(item).strip()],
         "event_candidate_ids": event_candidate_ids,
+        "selected_segment_count": len(selected_segments),
+        "translated_ok_segment_count": len(translated_segments),
         "translated_segment_count": len(translated_segments),
         "needs_review": bool(summary_payload.get("needs_review", not translated_segments)),
         "review_status": "pending",

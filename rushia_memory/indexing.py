@@ -16,7 +16,14 @@ from rushia_memory.schemas.constants import (
     ARTIFACT_KG_TRIPLES_PREVIEW,
     ARTIFACT_MERGE_DECISIONS,
     ARTIFACT_REVIEW_QUEUE,
+    ENTITY_ALIAS_TO_ID,
+    MEMORY_CATEGORIES,
+    RELATION_PREDICATE_ALIASES,
+    STABILITY_LEVELS,
 )
+
+ALLOWED_MEMORY_CATEGORIES = {category.casefold(): category for category in MEMORY_CATEGORIES}
+ALLOWED_STABILITY_LEVELS = {level.casefold(): level for level in STABILITY_LEVELS}
 
 
 INDEX_FILENAMES = {
@@ -118,19 +125,23 @@ def _entity_index(records: list[dict[str, Any]], generated_at: str) -> dict[str,
         event_id: str | None = None,
         memory_id: str | None = None,
     ) -> None:
-        entity_id = _norm_key(entity_id)
+        raw_entity_id = str(entity_id or "").strip()
+        entity_id = _canonical_entity_id(raw_entity_id)
         if not entity_id:
             return
         entity = entities.setdefault(
             entity_id,
             {
                 "entity_id": entity_id,
+                "aliases": [],
                 "source_paths": [],
                 "atomic_note_ids": [],
                 "event_ids": [],
                 "memory_ids": [],
             },
         )
+        if raw_entity_id and raw_entity_id != entity_id:
+            _append_unique(entity["aliases"], raw_entity_id)
         _append_unique(entity["source_paths"], source_path)
         _append_unique(entity["atomic_note_ids"], atomic_note_id)
         _append_unique(entity["event_ids"], event_id)
@@ -149,7 +160,7 @@ def _entity_index(records: list[dict[str, Any]], generated_at: str) -> dict[str,
         elif record["kind"] == "memory":
             memory_id = str(item.get("memory_id") or "").strip() or None
 
-        for entity_id in _entity_ids_for_record(item):
+        for entity_id in _entity_refs_for_record(item):
             ensure(
                 entity_id,
                 source_path=source_path,
@@ -182,7 +193,7 @@ def _event_index(records: list[dict[str, Any]], generated_at: str) -> dict[str, 
             "source_path": record["source_path"],
             "support_level": item.get("support_level"),
             "confidence_score": _confidence(item.get("confidence_score")),
-            "participant_entity_ids": _string_list(item.get("participant_entity_ids")),
+            "participant_entity_ids": _entity_ids_for_record(item),
             "related_note_ids": _string_list(item.get("related_note_ids")),
             "needs_review": bool(item.get("needs_review", False)),
         }
@@ -212,8 +223,12 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
             {
                 "canonical_memory_id": f"memory-{stable_text_id(key, length=12)}",
                 "merge_group_key": key,
-                "category": str(item.get("category") or "uncertain"),
+                "category": _normalize_memory_category(item.get("category")),
                 "title": str(item.get("title") or item.get("object") or key),
+                "summary_zh_tw": "",
+                "summaries_zh_tw": [],
+                "related_entities": [],
+                "tags": [],
                 "memory_ids": [],
                 "source_paths": [],
                 "source_types": [],
@@ -230,10 +245,18 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
         _append_unique(group["source_paths"], record["source_path"])
         _append_unique(group["source_types"], record["source_type"])
         _append_unique(group["support_levels"], item.get("support_level"))
-        _append_unique(group["stability_levels"], item.get("stability") or item.get("stability_level"))
+        _append_unique(group["stability_levels"], _stability_level(item))
         group["confidence_score"] = max(group["confidence_score"], _confidence(item.get("confidence_score")))
-        group["graph_ready"] = bool(group["graph_ready"] or item.get("graph_ready", False))
+        group["graph_ready"] = bool(group["graph_ready"] or item.get("graph_ready", False) or _is_graph_ready_candidate(item))
         group["needs_review"] = bool(group["needs_review"] or item.get("needs_review", False))
+        summary = str(item.get("summary_zh_tw") or "").strip()
+        _append_unique(group["summaries_zh_tw"], summary)
+        if summary and (not group["summary_zh_tw"] or len(summary) > len(group["summary_zh_tw"])):
+            group["summary_zh_tw"] = summary
+        for entity_id in _string_list(item.get("related_entities")):
+            _append_unique(group["related_entities"], _canonical_entity_id(entity_id))
+        for tag in _string_list(item.get("tags")):
+            _append_unique(group["tags"], _norm_key(tag))
         for note_id in _string_list(item.get("atomic_note_ids")):
             _append_unique(group["atomic_note_ids"], note_id)
         for event_id in _string_list(item.get("related_event_ids")):
@@ -276,8 +299,10 @@ def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dic
         if record["kind"] != "atomic_note":
             continue
         item = record["item"]
-        subject = _norm_key(item.get("subject"))
-        predicate = _norm_key(item.get("predicate"))
+        subject = _canonical_entity_id(item.get("subject") or "uruha_rushia")
+        predicate_raw = _norm_key(item.get("predicate"))
+        predicate = _normalize_relation(predicate_raw)
+        relation_type = _relation_type(predicate_raw)
         object_value = _norm_key(item.get("object"))
         if not subject or not predicate or not object_value:
             continue
@@ -290,6 +315,8 @@ def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dic
                 "triple_id": f"triple-{stable_text_id(note_id, subject, predicate, object_value, length=12)}",
                 "subject": subject,
                 "predicate": predicate,
+                "predicate_raw": predicate_raw,
+                "relation_type": relation_type,
                 "object": object_value,
                 "evidence_ref": _first_evidence_ref(item),
                 "confidence_score": _confidence(item.get("confidence_score")),
@@ -337,7 +364,7 @@ def _canonical_memory_key(item: dict[str, Any]) -> str:
     object_value = _norm_key(item.get("object"))
     if subject and predicate and object_value:
         return "|".join(("spo", subject, predicate, object_value))
-    category = _norm_key(item.get("category") or "uncertain")
+    category = _norm_key(_normalize_memory_category(item.get("category")))
     title = _norm_key(item.get("title") or item.get("memory_id"))
     return "|".join(("category_title", category, title))
 
@@ -369,6 +396,13 @@ def _dict_list(value: Any) -> list[dict[str, Any]]:
 
 def _entity_ids_for_record(item: dict[str, Any]) -> list[str]:
     entity_ids: list[str] = []
+    for entity_id in _entity_refs_for_record(item):
+        _append_unique(entity_ids, _canonical_entity_id(entity_id))
+    return entity_ids
+
+
+def _entity_refs_for_record(item: dict[str, Any]) -> list[str]:
+    entity_ids: list[str] = []
     _append_unique(entity_ids, str(item.get("subject") or "uruha_rushia").strip())
     for entity_id in _string_list(item.get("related_entities")):
         _append_unique(entity_ids, entity_id)
@@ -396,6 +430,69 @@ def _confidence(value: Any) -> float:
     except (TypeError, ValueError):
         return 0.0
     return min(1.0, max(0.0, score))
+
+
+def _canonical_entity_id(value: Any) -> str:
+    text = " ".join(str(value or "").strip().split())
+    if not text:
+        return ""
+    alias = ENTITY_ALIAS_TO_ID.get(text) or ENTITY_ALIAS_TO_ID.get(text.casefold())
+    if alias:
+        return alias
+    normalized = text.casefold().replace("-", "_")
+    if normalized.replace("_", "").isalnum() and normalized.isascii():
+        return normalized
+    return f"entity-{stable_text_id(text, length=12)}"
+
+
+def _normalize_relation(value: Any) -> str:
+    text = _norm_key(value)
+    if not text:
+        return ""
+    return RELATION_PREDICATE_ALIASES.get(text) or RELATION_PREDICATE_ALIASES.get(text.casefold()) or text
+
+
+def _relation_type(value: Any) -> str:
+    text = _norm_key(value)
+    if not text:
+        return ""
+    return RELATION_PREDICATE_ALIASES.get(text) or RELATION_PREDICATE_ALIASES.get(text.casefold()) or "related_to"
+
+
+def _normalize_memory_category(value: Any) -> str:
+    normalized = str(value or "").strip().casefold()
+    if not normalized:
+        return "uncertain"
+    return ALLOWED_MEMORY_CATEGORIES.get(normalized, "uncertain")
+
+
+def _stability_level(item: dict[str, Any]) -> str:
+    explicit = str(item.get("stability") or item.get("stability_level") or "").strip().casefold()
+    if explicit:
+        return ALLOWED_STABILITY_LEVELS.get(explicit, "session_scoped")
+    if _string_list(item.get("related_event_ids")):
+        return "event_scoped"
+    category = _normalize_memory_category(item.get("category"))
+    if category in {"stable_profile", "preference", "trait", "habit", "relationship"}:
+        return "stable"
+    return "session_scoped"
+
+
+def _is_graph_ready_candidate(item: dict[str, Any]) -> bool:
+    if item.get("needs_review") is True:
+        return False
+    if _support_level(item.get("support_level")) == "inferred":
+        return False
+    if _confidence(item.get("confidence_score")) < 0.75:
+        return False
+    return _stability_level(item) == "stable"
+
+
+def _support_level(value: Any) -> str:
+    text = str(value or "contextual")
+    if text not in {"explicit", "contextual", "inferred"}:
+        return "contextual"
+    return text
 
 
 def _norm_key(value: Any) -> str:

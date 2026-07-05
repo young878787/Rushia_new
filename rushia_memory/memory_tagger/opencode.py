@@ -5,6 +5,7 @@ import logging
 from typing import Any
 
 from rushia_memory.io import stable_text_id
+from rushia_memory.schemas.constants import ENTITY_ALIAS_TO_ID, MEMORY_CATEGORIES, STABILITY_LEVELS
 from rushia_memory.translation.opencode import TranslationMemoryClient
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,8 @@ MAX_MEMORY_PROMPT_TEXT_CHARS = 500
 MAX_MEMORY_TITLE_CHARS = 48
 MAX_MEMORY_CLAIM_CHARS = 120
 MAX_MEMORY_SUMMARY_CHARS = 180
+ALLOWED_MEMORY_CATEGORIES = {category.casefold(): category for category in MEMORY_CATEGORIES}
+ALLOWED_STABILITY_LEVELS = {level.casefold(): level for level in STABILITY_LEVELS}
 
 
 def summarize_stream(
@@ -95,16 +98,21 @@ def tag_stream_memory(
                     "- 每個 atomic_note 必須有 evidence_refs（至少 1 個 segment 引用，否則整批 fail）\n"
                     "- 每個 memory_item 必須有 atomic_note_ids（至少 1 個 note id，否則整批 fail）\n"
                     "- evidence_refs[*] 格式：{\"segment_index\": <int>}，必須對應輸入 segments[] 內的真實 index\n"
+                    "- event_items[*].participant_entity_ids 必須列出事件中的主要參與 entity machine IDs\n"
                     "\n"
                     "【support_level 與 needs_review】\n"
                     "- 區分 explicit / contextual / inferred\n"
                     "- inferred 必須 needs_review=true\n"
+                    "- 單場事件、猜測、健康/心理狀態、關係記憶、粉絲獨佔性敘述必須 needs_review=true\n"
                     "- related_entities 不可代替 provenance（必須用 evidence_refs）\n"
                     "\n"
                     "【輸出格式】\n"
                     "- 不要輸出 chain-of-thought\n"
                     "- 只回傳 JSON object\n"
                     "- 嚴格遵守 required_schema 的欄位結構\n"
+                    f"- memory_items[*].category 只能使用：{', '.join(MEMORY_CATEGORIES)}\n"
+                    f"- memory_items[*].stability_level 只能使用：{', '.join(STABILITY_LEVELS)}\n"
+                    "- entity ID 使用 machine ID，例如 uruha_rushia、houshou_marine；顯示名只放在文字欄位\n"
                     "\n"
                     "【輸出上限，必須嚴格遵守】\n"
                     f"- atomic_notes 最多 {MAX_MEMORY_ATOMIC_NOTES} 筆\n"
@@ -152,6 +160,7 @@ def tag_stream_memory(
                                     "support_level": "explicit",
                                     "confidence_score": 0.85,
                                     "related_note_ids": ["model-note-0"],
+                                    "participant_entity_ids": ["uruha_rushia"],
                                     "related_entities": ["uruha_rushia"],
                                     "needs_review": False,
                                 }
@@ -160,13 +169,15 @@ def tag_stream_memory(
                                 {
                                     "title": "露西亞的自我介紹",
                                     "summary_zh_tw": "本場直播中露西亞自我介紹的內容。",
-                                    "category": "self_intro",
+                                    "category": "stable_profile",
                                     "support_level": "explicit",
                                     "confidence_score": 0.9,
                                     "atomic_note_ids": ["model-note-0"],
                                     "related_entities": ["uruha_rushia"],
                                     "related_event_ids": ["model-event-0"],
                                     "tags": ["self_intro"],
+                                    "stability_level": "stable",
+                                    "graph_ready": True,
                                     "needs_review": False,
                                 }
                             ],
@@ -198,11 +209,12 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
         note["note_id"] = f"{stable_text_id(source_key, 'note', index, note.get('subject', ''), note.get('predicate', ''), note.get('object', ''), note.get('claim_zh_tw', ''))}-n{index:04d}"
         if model_note_id:
             note_id_map[model_note_id] = note["note_id"]
-        note["subject"] = str(note.get("subject") or "uruha_rushia")
+        note["subject"] = _canonical_entity_id(note.get("subject") or "uruha_rushia")
         note["claim_zh_tw"] = _truncate_text(
             _normalize_generated_text(str(note.get("claim_zh_tw") or "")),
             MAX_MEMORY_CLAIM_CHARS,
         )
+        note["related_entities"] = _canonical_entity_ids(note.get("related_entities"))
         note["support_level"] = _support_level(note.get("support_level"))
         note["confidence_score"] = _confidence_score(note.get("confidence_score"))
         note["confidence_label"] = _confidence_label(note["confidence_score"])
@@ -240,9 +252,13 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
         event["support_level"] = _support_level(event.get("support_level"))
         event["confidence_score"] = _confidence_score(event.get("confidence_score"))
         event["confidence_label"] = _confidence_label(event["confidence_score"])
-        event["participant_entity_ids"] = _string_list(event.get("participant_entity_ids")) or ["uruha_rushia"]
+        event["related_entities"] = _canonical_entity_ids(event.get("related_entities"))
+        event["participant_entity_ids"] = _merge_entity_ids(
+            _canonical_entity_ids(event.get("participant_entity_ids")),
+            event["related_entities"],
+            ["uruha_rushia"],
+        )
         event["related_note_ids"] = _remap_known_ids(_string_list(event.get("related_note_ids")), note_id_map)
-        event["related_entities"] = _string_list(event.get("related_entities"))
         if event["support_level"] == "inferred":
             event["needs_review"] = True
         else:
@@ -252,6 +268,8 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
     memory_items = []
     for index, item in enumerate(_dict_list(payload.get("memory_items"))[:MAX_MEMORY_ITEMS]):
         memory = dict(item)
+        original_category = str(memory.get("category") or "")
+        normalized_category = _normalize_memory_category(original_category)
         memory["title"] = _truncate_text(
             _normalize_generated_text(str(memory.get("title") or "")),
             MAX_MEMORY_TITLE_CHARS,
@@ -260,7 +278,8 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
             _normalize_generated_text(str(memory.get("summary_zh_tw") or "")),
             MAX_MEMORY_SUMMARY_CHARS,
         )
-        memory["memory_id"] = f"{stable_text_id(source_key, 'memory', index, memory.get('category', ''), memory.get('title', ''), memory.get('summary_zh_tw', ''))}-m{index:04d}"
+        memory["category"] = normalized_category
+        memory["memory_id"] = f"{stable_text_id(source_key, 'memory', index, normalized_category, memory.get('title', ''), memory.get('summary_zh_tw', ''))}-m{index:04d}"
         memory["source_type"] = str(memory.get("source_type") or "transcript")
         memory["support_level"] = _support_level(memory.get("support_level"))
         memory["confidence_score"] = _confidence_score(memory.get("confidence_score"))
@@ -284,13 +303,20 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
                 sorted(note_id_map.keys()),
             )
             raise ValueError(f"memory_item missing atomic_note_ids: index={index}")
-        memory["related_entities"] = _string_list(memory.get("related_entities"))
+        memory["related_entities"] = _canonical_entity_ids(memory.get("related_entities"))
         memory["related_event_ids"] = _remap_known_ids(_string_list(memory.get("related_event_ids")), event_id_map)
         memory["tags"] = _string_list(memory.get("tags"))
+        memory["stability_level"] = _stability_level(memory, normalized_category)
+        memory["graph_ready"] = _graph_ready(memory)
         if memory["support_level"] == "inferred":
             memory["needs_review"] = True
         else:
             memory["needs_review"] = bool(memory.get("needs_review", False))
+        if normalized_category == "uncertain" and original_category.strip() and original_category.casefold() not in ALLOWED_MEMORY_CATEGORIES:
+            memory["needs_review"] = True
+        if _needs_persona_review(memory):
+            memory["needs_review"] = True
+            memory["graph_ready"] = False
         memory_items.append(memory)
 
     return {
@@ -407,11 +433,101 @@ def _confidence_label(score: float) -> str:
     return "low"
 
 
+def _canonical_entity_ids(value: Any) -> list[str]:
+    entity_ids: list[str] = []
+    for entity_id in _string_list(value):
+        normalized = _canonical_entity_id(entity_id)
+        if normalized and normalized not in entity_ids:
+            entity_ids.append(normalized)
+    return entity_ids
+
+
+def _merge_entity_ids(*groups: list[str]) -> list[str]:
+    merged: list[str] = []
+    for group in groups:
+        for entity_id in group:
+            normalized = _canonical_entity_id(entity_id)
+            if normalized and normalized not in merged:
+                merged.append(normalized)
+    return merged
+
+
+def _canonical_entity_id(value: Any) -> str:
+    text = " ".join(str(value or "").strip().split())
+    if not text:
+        return ""
+    alias = ENTITY_ALIAS_TO_ID.get(text) or ENTITY_ALIAS_TO_ID.get(text.casefold())
+    if alias:
+        return alias
+    normalized = text.casefold().replace("-", "_")
+    if normalized.replace("_", "").isalnum() and normalized.isascii():
+        return normalized
+    return f"entity-{stable_text_id(text, length=12)}"
+
+
+def _stability_level(memory: dict[str, Any], category: str) -> str:
+    explicit = str(memory.get("stability_level") or memory.get("stability") or "").strip().casefold()
+    if explicit:
+        return ALLOWED_STABILITY_LEVELS.get(explicit, "session_scoped")
+    if _string_list(memory.get("related_event_ids")):
+        return "event_scoped"
+    if category in {"stable_profile", "preference", "trait", "habit", "relationship"}:
+        return "stable"
+    return "session_scoped"
+
+
+def _graph_ready(memory: dict[str, Any]) -> bool:
+    if memory.get("needs_review") is True:
+        return False
+    if memory.get("support_level") == "inferred":
+        return False
+    if _confidence_score(memory.get("confidence_score")) < 0.75:
+        return False
+    return memory.get("stability_level") == "stable"
+
+
+def _needs_persona_review(memory: dict[str, Any]) -> bool:
+    category = str(memory.get("category") or "")
+    if category == "relationship":
+        return True
+    text = " ".join(
+        [
+            str(memory.get("title") or ""),
+            str(memory.get("summary_zh_tw") or ""),
+            " ".join(_string_list(memory.get("tags"))),
+        ]
+    )
+    sensitive_tokens = (
+        "健康",
+        "醫療",
+        "病",
+        "逆流性食道炎",
+        "心理",
+        "焦慮",
+        "不安",
+        "寂寞",
+        "粉絲",
+        "獨佔",
+        "關係",
+        "轉生",
+        "猜測",
+        "可能",
+    )
+    return any(token in text for token in sensitive_tokens)
+
+
 def _normalize_generated_text(text: str) -> str:
     normalized = text
     for alias in NON_CANONICAL_DISPLAY_NAME_ZH:
         normalized = normalized.replace(alias, CANONICAL_DISPLAY_NAME_ZH)
     return normalized
+
+
+def _normalize_memory_category(value: Any) -> str:
+    normalized = str(value or "").strip().casefold()
+    if not normalized:
+        return "uncertain"
+    return ALLOWED_MEMORY_CATEGORIES.get(normalized, "uncertain")
 
 
 def _normalize_event_candidate(item: dict[str, Any]) -> dict[str, Any]:

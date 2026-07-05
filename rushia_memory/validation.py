@@ -137,6 +137,17 @@ def _validate_stream_summary(data: dict[str, Any], path: str, issues: list[dict[
     for field in ("source_path", "bilingual_path", "input_fingerprint", "summary_id", "prompt_version", "review_status"):
         if not data.get(field):
             _issue(issues, path, f"missing {field}")
+    translated_segment_count = data.get("translated_segment_count")
+    translated_ok_segment_count = data.get("translated_ok_segment_count")
+    selected_segment_count = data.get("selected_segment_count")
+    if translated_ok_segment_count is not None and translated_ok_segment_count != translated_segment_count:
+        _issue(issues, path, "translated_ok_segment_count must match translated_segment_count")
+    if (
+        isinstance(selected_segment_count, int)
+        and isinstance(translated_segment_count, int)
+        and selected_segment_count < translated_segment_count
+    ):
+        _issue(issues, path, "selected_segment_count cannot be smaller than translated_segment_count")
     _validate_stage_errors(data, path, issues)
     _validate_generated_text_fields(
         data,
