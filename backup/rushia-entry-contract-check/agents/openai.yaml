@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rushia Entry Contract Check"
+  short_description: "Check Rushia pipeline entrypoints and contracts before editing."
+  default_prompt: "Use this before changing Rushia pipeline, CLI, wrapper, helper, artifact, or log behavior."

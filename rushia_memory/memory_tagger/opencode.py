@@ -95,10 +95,12 @@ def tag_stream_memory(
                     "只整理與潤羽露西亞相關內容。\n"
                     "\n"
                     "【必填欄位，缺一整批視為無效】\n"
+                    "- 每個 atomic_note 必須有 subject / predicate / object / claim_zh_tw\n"
                     "- 每個 atomic_note 必須有 evidence_refs（至少 1 個 segment 引用，否則整批 fail）\n"
                     "- 每個 memory_item 必須有 atomic_note_ids（至少 1 個 note id，否則整批 fail）\n"
                     "- evidence_refs[*] 格式：{\"segment_index\": <int>}，必須對應輸入 segments[] 內的真實 index\n"
                     "- event_items[*].participant_entity_ids 必須列出事件中的主要參與 entity machine IDs\n"
+                    "- atomic_notes[*].object 若是已知人物/entity，object 保留文字，並另外填 object_entity_id machine ID\n"
                     "\n"
                     "【support_level 與 needs_review】\n"
                     "- 區分 explicit / contextual / inferred\n"
@@ -144,6 +146,7 @@ def tag_stream_memory(
                                     "subject": "uruha_rushia",
                                     "predicate": "提到",
                                     "object": "死靈法師設定",
+                                    "object_entity_id": "",
                                     "claim_zh_tw": "露西亞說自己是死靈法師。",
                                     "support_level": "explicit",
                                     "confidence_score": 0.9,
@@ -206,14 +209,33 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
     for index, item in enumerate(_dict_list(payload.get("atomic_notes"))[:MAX_MEMORY_ATOMIC_NOTES]):
         note = dict(item)
         model_note_id = str(note.get("note_id") or "").strip()
+        if not str(note.get("subject") or "").strip():
+            logger.error(
+                "atomic_note missing subject: source_key=%s index=%d note=%s",
+                source_key,
+                index,
+                json.dumps(note, ensure_ascii=False),
+            )
+            raise ValueError(f"atomic_note missing subject: index={index}")
+        note["subject"] = _canonical_entity_id(note.get("subject") or "uruha_rushia")
+        for field in ("predicate", "object", "claim_zh_tw"):
+            if not str(note.get(field) or "").strip():
+                logger.error(
+                    "atomic_note missing %s: source_key=%s index=%d note=%s",
+                    field,
+                    source_key,
+                    index,
+                    json.dumps(note, ensure_ascii=False),
+                )
+                raise ValueError(f"atomic_note missing {field}: index={index}")
         note["note_id"] = f"{stable_text_id(source_key, 'note', index, note.get('subject', ''), note.get('predicate', ''), note.get('object', ''), note.get('claim_zh_tw', ''))}-n{index:04d}"
         if model_note_id:
             note_id_map[model_note_id] = note["note_id"]
-        note["subject"] = _canonical_entity_id(note.get("subject") or "uruha_rushia")
         note["claim_zh_tw"] = _truncate_text(
             _normalize_generated_text(str(note.get("claim_zh_tw") or "")),
             MAX_MEMORY_CLAIM_CHARS,
         )
+        note["object_entity_id"] = _canonical_entity_id(note.get("object_entity_id")) if str(note.get("object_entity_id") or "").strip() else ""
         note["related_entities"] = _canonical_entity_ids(note.get("related_entities"))
         note["support_level"] = _support_level(note.get("support_level"))
         note["confidence_score"] = _confidence_score(note.get("confidence_score"))
@@ -312,11 +334,17 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
             memory["needs_review"] = True
         else:
             memory["needs_review"] = bool(memory.get("needs_review", False))
+        review_flags = _memory_review_flags(memory, original_category=original_category)
         if normalized_category == "uncertain" and original_category.strip() and original_category.casefold() not in ALLOWED_MEMORY_CATEGORIES:
             memory["needs_review"] = True
+            if "unknown_category" not in review_flags:
+                review_flags.append("unknown_category")
         if _needs_persona_review(memory):
             memory["needs_review"] = True
             memory["graph_ready"] = False
+            if "persona_sensitive" not in review_flags:
+                review_flags.append("persona_sensitive")
+        memory["review_flags"] = review_flags
         memory_items.append(memory)
 
     return {
@@ -373,6 +401,7 @@ def _context_excerpt(context_pack: dict[str, Any]) -> dict[str, Any]:
         "canonical_entities": context_pack.get("canonical_entities") or [],
         "known_events": (context_pack.get("known_events") or [])[:20],
         "known_traits": (context_pack.get("known_traits") or [])[:20],
+        "known_relationships": (context_pack.get("known_relationships") or [])[:20],
         "alias_map": context_pack.get("alias_map") or {},
     }
 
@@ -514,6 +543,34 @@ def _needs_persona_review(memory: dict[str, Any]) -> bool:
         "可能",
     )
     return any(token in text for token in sensitive_tokens)
+
+
+def _memory_review_flags(memory: dict[str, Any], *, original_category: str = "") -> list[str]:
+    flags: list[str] = []
+    if memory.get("support_level") == "inferred":
+        flags.append("inferred")
+    if original_category.strip() and original_category.casefold() not in ALLOWED_MEMORY_CATEGORIES:
+        flags.append("unknown_category")
+    if memory.get("category") == "relationship":
+        flags.append("relationship")
+    text = " ".join(
+        [
+            str(memory.get("title") or ""),
+            str(memory.get("summary_zh_tw") or ""),
+            " ".join(_string_list(memory.get("tags"))),
+        ]
+    )
+    token_flags = {
+        "health": ("健康", "醫療", "病", "逆流性食道炎"),
+        "mental_state": ("心理", "焦慮", "不安", "寂寞"),
+        "possessiveness": ("粉絲", "獨佔", "佔有"),
+        "relationship": ("關係", "relationship"),
+        "speculation": ("轉生", "猜測", "可能"),
+    }
+    for flag, tokens in token_flags.items():
+        if any(token in text for token in tokens) and flag not in flags:
+            flags.append(flag)
+    return flags
 
 
 def _normalize_generated_text(text: str) -> str:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from rushia_memory.schemas.constants import (
     ARTIFACT_MERGE_DECISIONS,
     ARTIFACT_REVIEW_QUEUE,
     ENTITY_ALIAS_TO_ID,
+    ENTITY_METADATA,
     MEMORY_CATEGORIES,
     RELATION_PREDICATE_ALIASES,
     STABILITY_LEVELS,
@@ -133,6 +134,8 @@ def _entity_index(records: list[dict[str, Any]], generated_at: str) -> dict[str,
             entity_id,
             {
                 "entity_id": entity_id,
+                "display_name_zh": None,
+                "display_name_ja": None,
                 "aliases": [],
                 "source_paths": [],
                 "atomic_note_ids": [],
@@ -140,6 +143,12 @@ def _entity_index(records: list[dict[str, Any]], generated_at: str) -> dict[str,
                 "memory_ids": [],
             },
         )
+        metadata = ENTITY_METADATA.get(entity_id) or {}
+        if metadata:
+            entity["display_name_zh"] = metadata.get("display_name_zh")
+            entity["display_name_ja"] = metadata.get("display_name_ja")
+            for alias in _string_list(metadata.get("aliases")):
+                _append_unique(entity["aliases"], alias)
         if raw_entity_id and raw_entity_id != entity_id:
             _append_unique(entity["aliases"], raw_entity_id)
         _append_unique(entity["source_paths"], source_path)
@@ -236,6 +245,9 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
                 "stability_levels": [],
                 "confidence_score": 0.0,
                 "graph_ready": False,
+                "persona_ready": False,
+                "persona_gate": "blocked_single_source",
+                "persona_ready_reasons": [],
                 "atomic_note_ids": [],
                 "related_event_ids": [],
                 "needs_review": False,
@@ -267,6 +279,10 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
     for index, group in enumerate(sorted(grouped.values(), key=lambda item: item["canonical_memory_id"]), start=1):
         group["source_count"] = len(group["source_paths"])
         group["latest_source_path"] = group["source_paths"][-1] if group["source_paths"] else None
+        persona_gate = _persona_gate(group)
+        group["persona_ready"] = persona_gate["ready"]
+        group["persona_gate"] = persona_gate["status"]
+        group["persona_ready_reasons"] = persona_gate["reasons"]
         memory_index.append(group)
         merged_from = group["memory_ids"] or [group["merge_group_key"]]
         merge_decisions.append(
@@ -294,20 +310,36 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
 
 def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dict[str, Any]:
     triples: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     seen_note_ids: set[str] = set()
     for record in records:
         if record["kind"] != "atomic_note":
             continue
         item = record["item"]
-        subject = _canonical_entity_id(item.get("subject") or "uruha_rushia")
+        note_id = str(item.get("note_id") or "").strip()
+        subject = _canonical_entity_id(item.get("subject"))
         predicate_raw = _norm_key(item.get("predicate"))
+        object_value = _norm_key(item.get("object"))
+        missing_fields = []
+        if not subject:
+            missing_fields.append("subject")
+        if not predicate_raw:
+            missing_fields.append("predicate")
+        if not object_value:
+            missing_fields.append("object")
+        if missing_fields:
+            skipped.append(_skipped_atomic_note(record, item, note_id, "missing_required_kg_field", missing_fields))
+            continue
+
         predicate = _normalize_relation(predicate_raw)
         relation_type = _relation_type(predicate_raw)
-        object_value = _norm_key(item.get("object"))
-        if not subject or not predicate or not object_value:
+        object_entity_id = _object_entity_id(object_value, subject=subject)
+        if not predicate:
+            skipped.append(_skipped_atomic_note(record, item, note_id, "missing_required_kg_field", ["predicate"]))
             continue
-        note_id = str(item.get("note_id") or stable_text_id(subject, predicate, object_value)).strip()
+        note_id = note_id or stable_text_id(subject, predicate, object_value)
         if note_id in seen_note_ids:
+            skipped.append(_skipped_atomic_note(record, item, note_id, "duplicate_note_id", []))
             continue
         seen_note_ids.add(note_id)
         triples.append(
@@ -318,6 +350,9 @@ def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dic
                 "predicate_raw": predicate_raw,
                 "relation_type": relation_type,
                 "object": object_value,
+                "object_kind": "entity" if object_entity_id else "text",
+                "object_text": object_value,
+                "object_entity_id": object_entity_id,
                 "evidence_ref": _first_evidence_ref(item),
                 "confidence_score": _confidence(item.get("confidence_score")),
                 "support_level": item.get("support_level"),
@@ -333,6 +368,7 @@ def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dic
         "artifact_type": ARTIFACT_KG_TRIPLES_PREVIEW,
         "generated_at": generated_at,
         "items": sorted(triples, key=lambda item: item["triple_id"]),
+        "skipped_atomic_notes": _skipped_atomic_notes_summary(skipped),
     }
 
 
@@ -342,6 +378,37 @@ def _queue_artifact(artifact_type: str, generated_at: str, item_key: str, items:
         "artifact_type": artifact_type,
         "generated_at": generated_at,
         item_key: items,
+    }
+
+
+def _skipped_atomic_note(
+    record: dict[str, Any],
+    item: dict[str, Any],
+    note_id: str,
+    reason: str,
+    missing_fields: list[str],
+) -> dict[str, Any]:
+    return {
+        "note_id": note_id or None,
+        "source_path": record["source_path"],
+        "reason": reason,
+        "missing_fields": missing_fields,
+        "claim_zh_tw": item.get("claim_zh_tw"),
+    }
+
+
+def _skipped_atomic_notes_summary(skipped: list[dict[str, Any]]) -> dict[str, Any]:
+    reason_counts = Counter(str(item.get("reason") or "unknown") for item in skipped)
+    missing_field_counts = Counter(
+        field
+        for item in skipped
+        for field in item.get("missing_fields", [])
+    )
+    return {
+        "count": len(skipped),
+        "reason_counts": dict(sorted(reason_counts.items())),
+        "missing_field_counts": dict(sorted(missing_field_counts.items())),
+        "items": sorted(skipped, key=lambda item: (str(item.get("source_path")), str(item.get("note_id")))),
     }
 
 
@@ -404,6 +471,8 @@ def _entity_ids_for_record(item: dict[str, Any]) -> list[str]:
 def _entity_refs_for_record(item: dict[str, Any]) -> list[str]:
     entity_ids: list[str] = []
     _append_unique(entity_ids, str(item.get("subject") or "uruha_rushia").strip())
+    _append_unique(entity_ids, _object_entity_id(item.get("object"), subject=item.get("subject")))
+    _append_unique(entity_ids, item.get("object_entity_id"))
     for entity_id in _string_list(item.get("related_entities")):
         _append_unique(entity_ids, entity_id)
     for entity_id in _string_list(item.get("participant_entity_ids")):
@@ -443,6 +512,28 @@ def _canonical_entity_id(value: Any) -> str:
     if normalized.replace("_", "").isalnum() and normalized.isascii():
         return normalized
     return f"entity-{stable_text_id(text, length=12)}"
+
+
+def _object_entity_id(value: Any, *, subject: Any = None) -> str:
+    text = " ".join(str(value or "").strip().split())
+    if not text:
+        return ""
+    exact = ENTITY_ALIAS_TO_ID.get(text) or ENTITY_ALIAS_TO_ID.get(text.casefold())
+    if exact:
+        return exact
+
+    subject_id = _canonical_entity_id(subject)
+    matches: set[str] = set()
+    casefold_text = text.casefold()
+    for alias, entity_id in ENTITY_ALIAS_TO_ID.items():
+        alias_text = str(alias).strip()
+        if len(alias_text) < 2:
+            continue
+        if alias_text.casefold() in casefold_text:
+            matches.add(entity_id)
+    if subject_id:
+        matches.discard(subject_id)
+    return next(iter(matches)) if len(matches) == 1 else ""
 
 
 def _normalize_relation(value: Any) -> str:
@@ -486,6 +577,37 @@ def _is_graph_ready_candidate(item: dict[str, Any]) -> bool:
     if _confidence(item.get("confidence_score")) < 0.75:
         return False
     return _stability_level(item) == "stable"
+
+
+def _is_persona_ready_memory(item: dict[str, Any]) -> bool:
+    return bool(_persona_gate(item)["ready"])
+
+
+def _persona_gate(item: dict[str, Any]) -> dict[str, Any]:
+    reasons: list[str] = []
+    if item.get("needs_review") is True:
+        reasons.append("needs_review")
+    if int(item.get("source_count") or 0) < 2:
+        reasons.append("single_source")
+    if _confidence(item.get("confidence_score")) < 0.75:
+        reasons.append("low_confidence")
+    if "inferred" in set(item.get("support_levels") or []):
+        reasons.append("inferred_support")
+    if "stable" not in set(item.get("stability_levels") or []):
+        reasons.append("not_stable")
+    if item.get("category") not in {"stable_profile", "preference", "trait", "habit"}:
+        reasons.append("category_not_persona_promotable")
+    if reasons:
+        return {
+            "ready": False,
+            "status": f"blocked_{reasons[0]}",
+            "reasons": reasons,
+        }
+    return {
+        "ready": True,
+        "status": "ready_multi_source_stable",
+        "reasons": ["multi_source", "stable", "explicit_or_contextual", "confidence_gte_0_75"],
+    }
 
 
 def _support_level(value: Any) -> str:

@@ -362,3 +362,5 @@ data_cleaned/<category>/*.json
 4. 可驗證性
 5. 符合既有風格
 6. 簡潔與 token 節省
+
+若修改程式碼後仍需依賴 graph 結果進行後續分析，應重新執行 index/update；若 graph 結果與實際檔案不一致，以實際檔案為準並更新索引。

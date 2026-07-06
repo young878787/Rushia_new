@@ -49,6 +49,14 @@ PERSONA_SENSITIVE_TOKENS = (
     "可能",
 )
 
+PERSONA_REVIEW_FLAG_TOKENS = {
+    "health": ("健康", "醫療", "病", "逆流性食道炎", "身體不適"),
+    "mental_state": ("心理", "焦慮", "不安", "寂寞"),
+    "possessiveness": ("粉絲", "獨佔", "佔有"),
+    "relationship": ("關係", "relationship"),
+    "speculation": ("轉生", "猜測", "可能"),
+}
+
 
 def build_conflict_queue(triples: list[dict[str, Any]]) -> list[dict[str, Any]]:
     conflicts: list[dict[str, Any]] = []
@@ -105,6 +113,8 @@ def build_review_queue(
                 "target_type": "conflict",
                 "target_id": conflict.get("conflict_id"),
                 "reason": "same subject+predicate has multiple objects; deterministic merge preserved all claims",
+                "review_flags": ["conflicting_claims"],
+                "suggested_actions": ["approve_candidate", "merge_claims", "keep_pending"],
                 "priority": "high",
                 "review_status": "pending",
                 "needs_human_review": True,
@@ -130,6 +140,9 @@ def build_review_queue(
                     "target_type": "memory",
                     "target_id": memory.get("canonical_memory_id"),
                     "reason": "stable_profile candidate is event-scoped, inferred, or low confidence; do not auto-promote",
+                    "review_flags": _memory_review_flags(memory),
+                    "suggested_actions": ["approve_as_event_scoped", "downgrade_to_session", "reject_persona"],
+                    "target_snapshot": _memory_review_snapshot(memory),
                     "priority": "medium",
                     "review_status": "pending",
                     "needs_human_review": True,
@@ -146,6 +159,9 @@ def build_review_queue(
                     "target_type": "memory",
                     "target_id": memory.get("canonical_memory_id"),
                     "reason": "single-source stable_profile candidate needs review before long-term persona promotion",
+                    "review_flags": _memory_review_flags(memory),
+                    "suggested_actions": ["approve_as_persona", "downgrade_to_session", "reject_persona"],
+                    "target_snapshot": _memory_review_snapshot(memory),
                     "priority": "medium",
                     "review_status": "pending",
                     "needs_human_review": True,
@@ -164,6 +180,9 @@ def build_review_queue(
                     "target_type": "memory",
                     "target_id": memory.get("canonical_memory_id"),
                     "reason": "persona-sensitive memory should be reviewed before graph/persona promotion",
+                    "review_flags": _memory_review_flags(memory),
+                    "suggested_actions": ["approve_as_event_scoped", "downgrade_to_session", "reject_persona"],
+                    "target_snapshot": _memory_review_snapshot(memory),
                     "priority": "high",
                     "review_status": "pending",
                     "needs_human_review": True,
@@ -316,6 +335,37 @@ def _is_persona_sensitive(memory: dict[str, Any]) -> bool:
         ]
     ).casefold()
     return any(token.casefold() in text for token in PERSONA_SENSITIVE_TOKENS)
+
+
+def _memory_review_flags(memory: dict[str, Any]) -> list[str]:
+    flags: list[str] = []
+    if memory.get("category") == "relationship":
+        flags.append("relationship")
+    text = " ".join(
+        [
+            str(memory.get("title") or ""),
+            str(memory.get("summary_zh_tw") or ""),
+            " ".join(str(tag) for tag in memory.get("tags") or []),
+        ]
+    ).casefold()
+    for flag, tokens in PERSONA_REVIEW_FLAG_TOKENS.items():
+        if any(token.casefold() in text for token in tokens) and flag not in flags:
+            flags.append(flag)
+    if not flags:
+        flags.append("persona_sensitive")
+    return flags
+
+
+def _memory_review_snapshot(memory: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "title": memory.get("title"),
+        "summary_zh_tw": memory.get("summary_zh_tw"),
+        "category": memory.get("category"),
+        "support_levels": memory.get("support_levels", []),
+        "stability_levels": memory.get("stability_levels", []),
+        "source_count": memory.get("source_count"),
+        "confidence_score": memory.get("confidence_score"),
+    }
 
 
 def _norm_text(value: Any) -> str:

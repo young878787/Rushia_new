@@ -292,12 +292,20 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
             client,  # type: ignore[arg-type]
             bilingual,
             {"summary_zh_tw": "sample", "key_topics": [], "event_candidate_ids": []},
-            {"glossary": [], "known_events": [], "known_traits": [], "canonical_entities": [], "alias_map": {}},
+            {
+                "glossary": [],
+                "known_events": [],
+                "known_traits": [],
+                "known_relationships": [{"subject_entity_id": "uruha_rushia", "object_entity_id": "houshou_marine"}],
+                "canonical_entities": [],
+                "alias_map": {},
+            },
         )
 
         system_prompt = client.messages[0]["content"]
         user_payload = json.loads(client.messages[1]["content"])
         self.assertIn(f"atomic_notes 最多 {MAX_MEMORY_ATOMIC_NOTES} 筆", system_prompt)
+        self.assertIn("object_entity_id machine ID", system_prompt)
         self.assertEqual(user_payload["output_limits"]["atomic_notes"], MAX_MEMORY_ATOMIC_NOTES)
         self.assertEqual(user_payload["output_limits"]["event_items"], MAX_MEMORY_EVENTS)
         self.assertEqual(user_payload["output_limits"]["memory_items"], MAX_MEMORY_ITEMS)
@@ -305,6 +313,11 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertNotIn("ja_raw_text", user_payload["segments"][0])
         self.assertLessEqual(len(user_payload["segments"][0]["ja_text"]), MAX_MEMORY_PROMPT_TEXT_CHARS)
         self.assertLessEqual(len(user_payload["segments"][0]["zh_tw_text"]), MAX_MEMORY_PROMPT_TEXT_CHARS)
+        self.assertEqual(
+            user_payload["context_pack_excerpt"]["known_relationships"],
+            [{"subject_entity_id": "uruha_rushia", "object_entity_id": "houshou_marine"}],
+        )
+        self.assertIn("object_entity_id", user_payload["required_schema"]["atomic_notes"][0])
         self.assertEqual(user_payload["required_schema"]["memory_items"][0]["category"], "stable_profile")
 
     def test_normalize_memory_payload_clamps_counts_and_text_lengths(self) -> None:

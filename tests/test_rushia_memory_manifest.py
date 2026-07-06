@@ -295,7 +295,11 @@ class RushiaMemoryManifestTests(unittest.TestCase):
             wiki_dir = Path(tmp)
             self._write_json(
                 wiki_dir / "rushia_ja_zh_vocab.json",
-                [{"ja": "ネクロマンサー", "zh": "死靈法師"}],
+                [
+                    {"ja": "ネクロマンサー", "zh": "死靈法師"},
+                    {"ja": "壁", "zh": "壁（身高/胸部梗）emotional=mad,sad"},
+                    {"ja": "窓まき", "zh": "まどマギ（魔法少女まどか☆マギカ）ASR誤辨"},
+                ],
             )
             self._write_json(
                 wiki_dir / "rushia_wiki_zh.json",
@@ -304,7 +308,10 @@ class RushiaMemoryManifestTests(unittest.TestCase):
                         "職業": "虛擬YouTuber",
                         "長文": "x" * 200,
                     },
-                    "moegirl_sections": {"簡介": ["不應塞完整段落"]},
+                    "moegirl_sections": {
+                        "簡介": ["不應塞完整段落"],
+                        "人際互動": ["與寶鐘瑪琳同台互動。"],
+                    },
                 },
             )
 
@@ -312,19 +319,79 @@ class RushiaMemoryManifestTests(unittest.TestCase):
 
             self.assertEqual(pack["artifact_type"], "wiki_context_pack")
             self.assertEqual(pack["context_pack_version"], "wiki-pack-v1")
-            self.assertEqual(pack["glossary"], [{"ja": "ネクロマンサー", "zh": "死靈法師"}])
+            glossary_by_ja = {item["ja"]: item for item in pack["glossary"]}
+            self.assertEqual(glossary_by_ja["ネクロマンサー"], {"ja": "ネクロマンサー", "zh": "死靈法師"})
+            self.assertEqual(glossary_by_ja["壁"]["zh"], "壁（身高/胸部梗）")
+            self.assertEqual(glossary_by_ja["壁"]["metadata"]["emotional_tags"], ["mad", "sad"])
+            self.assertEqual(glossary_by_ja["窓まき"]["zh"], "まどマギ（魔法少女まどか☆マギカ）")
+            self.assertTrue(glossary_by_ja["窓まき"]["metadata"]["asr_correction"])
+            self.assertEqual(pack["asr_corrections"], [glossary_by_ja["窓まき"]])
             self.assertEqual(pack["alias_map"]["潤羽るしあ"], "uruha_rushia")
             self.assertEqual(pack["alias_map"]["るーしー"], "uruha_rushia")
+            self.assertEqual(pack["alias_map"]["寶鐘瑪琳"], "houshou_marine")
+            self.assertGreaterEqual(len(pack["canonical_entities"]), 5)
+            self.assertIn("display_name_zh", pack["canonical_entities"][1])
             self.assertEqual(pack["known_events"], [])
+            self.assertTrue(any(item.get("source_section") == "人際互動" for item in pack["known_relationship_texts"]))
+            self.assertTrue(
+                all(
+                    item.get("subject_entity_id") and item.get("object_entity_id") and item.get("relationship_type")
+                    for item in pack["known_relationships"]
+                )
+            )
+            self.assertTrue(any(item.get("source_type") == "curated_static" for item in pack["known_relationships"]))
             self.assertNotIn("moegirl_sections", pack)
             self.assertNotIn("長文", pack["canonical_entities"][0].get("wiki_profile", {}))
 
+    def test_wiki_context_pack_adds_structured_event_and_trait_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wiki_dir = Path(tmp)
+            self._write_json(wiki_dir / "rushia_ja_zh_vocab.json", [])
+            self._write_json(
+                wiki_dir / "rushia_wiki_zh.json",
+                {
+                    "moegirl_sections": {
+                        "2019": ["7月18日，在YouTube平台進行初直播。"],
+                        "個人相關": ["眼瞳的下方有著白色蝴蝶的圖案。"],
+                    },
+                },
+            )
+
+            pack = build_wiki_context_pack(wiki_dir)
+
+            self.assertEqual(pack["known_event_nodes"][0]["event_id"], "wiki-event-2019-0001")
+            self.assertEqual(pack["known_event_nodes"][0]["participant_entity_ids"], ["uruha_rushia"])
+            self.assertEqual(pack["known_trait_triples"][0]["subject_entity_id"], "uruha_rushia")
+            self.assertEqual(pack["known_trait_triples"][0]["predicate"], "has_trait")
+            self.assertEqual(pack["known_trait_triples"][0]["source_type"], "wiki")
+
     def test_memory_payload_requires_evidence_and_atomic_links(self) -> None:
+        with self.assertRaisesRegex(ValueError, "missing subject"):
+            normalize_memory_payload(
+                {
+                    "atomic_notes": [
+                        {
+                            "predicate": "提到",
+                            "object": "死靈法師",
+                            "claim_zh_tw": "露西亞提到自己是死靈法師。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "evidence_refs": [{"segment_index": 0, "field": "text"}],
+                        }
+                    ],
+                    "memory_items": [],
+                },
+                "sample",
+            )
+
         with self.assertRaisesRegex(ValueError, "missing evidence_refs"):
             normalize_memory_payload(
                 {
                     "atomic_notes": [
                         {
+                            "subject": "uruha_rushia",
+                            "predicate": "提到",
+                            "object": "死靈法師",
                             "claim_zh_tw": "露西亞提到自己是死靈法師。",
                             "support_level": "explicit",
                             "confidence_score": 0.9,
@@ -340,6 +407,9 @@ class RushiaMemoryManifestTests(unittest.TestCase):
                 {
                     "atomic_notes": [
                         {
+                            "subject": "uruha_rushia",
+                            "predicate": "提到",
+                            "object": "死靈法師",
                             "claim_zh_tw": "露西亞提到自己是死靈法師。",
                             "support_level": "explicit",
                             "confidence_score": 0.9,

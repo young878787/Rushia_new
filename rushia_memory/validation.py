@@ -178,6 +178,9 @@ def _validate_stream_memory(data: dict[str, Any], path: str, issues: list[dict[s
             _issue(issues, note_path, "missing note_id")
         else:
             note_ids.add(note_id)
+        for field in ("subject", "predicate", "object", "claim_zh_tw"):
+            if not str(note.get(field) or "").strip():
+                _issue(issues, note_path, f"missing {field}")
         if not _dict_list(note.get("evidence_refs")):
             _issue(issues, note_path, "missing evidence_refs")
         if note.get("support_level") == "inferred" and note.get("needs_review") is not True:
@@ -264,6 +267,8 @@ def _validate_index_artifacts(index_dir: Path, issues: list[dict[str, str]]) -> 
             _validate_root(data, artifact_type, str(path), issues)
             if artifact_type == "entity_index":
                 _validate_entity_index(data, str(path), issues)
+            if artifact_type == "kg_triples_preview":
+                _validate_kg_triples_preview(data, str(path), issues)
     merge_decisions = index_dir / "merge_decisions.json"
     if merge_decisions.exists():
         data = read_json(merge_decisions)
@@ -282,6 +287,40 @@ def _validate_entity_index(data: dict[str, Any], path: str, issues: list[dict[st
             for field in ("atomic_note_ids", "event_ids", "memory_ids")
         ):
             _issue(issues, entity_path, "entity has no linked note/event/memory ids")
+
+
+def _validate_kg_triples_preview(data: dict[str, Any], path: str, issues: list[dict[str, str]]) -> None:
+    for index, item in enumerate(_dict_list(data.get("items"))):
+        item_path = f"{path}#items[{index}]"
+        object_kind = str(item.get("object_kind") or "").strip()
+        object_text = str(item.get("object_text") or "").strip()
+        object_entity_id = str(item.get("object_entity_id") or "").strip()
+        if object_kind and object_kind not in {"entity", "text"}:
+            _issue(issues, item_path, "object_kind must be entity or text")
+        if object_kind == "entity" and not object_entity_id:
+            _issue(issues, item_path, "entity object requires object_entity_id")
+        if object_entity_id and object_kind != "entity":
+            _issue(issues, item_path, "object_entity_id requires object_kind=entity")
+        if object_kind and not object_text:
+            _issue(issues, item_path, "object_text required when object_kind is set")
+
+    skipped = data.get("skipped_atomic_notes")
+    if not isinstance(skipped, dict):
+        _issue(issues, path, "missing skipped_atomic_notes")
+        return
+    items = _dict_list(skipped.get("items"))
+    if skipped.get("count") != len(items):
+        _issue(issues, path, "skipped_atomic_notes count mismatch")
+    if not isinstance(skipped.get("reason_counts"), dict):
+        _issue(issues, path, "missing skipped_atomic_notes reason_counts")
+    if not isinstance(skipped.get("missing_field_counts"), dict):
+        _issue(issues, path, "missing skipped_atomic_notes missing_field_counts")
+    for index, item in enumerate(items):
+        item_path = f"{path}#skipped_atomic_notes.items[{index}]"
+        if not str(item.get("reason") or "").strip():
+            _issue(issues, item_path, "missing skipped reason")
+        if not str(item.get("source_path") or "").strip():
+            _issue(issues, item_path, "missing skipped source_path")
 
 
 def _dict_list(value: Any) -> list[dict[str, Any]]:

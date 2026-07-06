@@ -291,14 +291,33 @@ def run_translation_memory_sample(
     )
     write_json(retry_candidates_path, retry_candidates)
     overall_status = _overall_status(outputs, dry_run=dry_run)
+    memory_index_items = index_artifacts["memory_index"]["memory_index"]
+    kg_triples_items = index_artifacts["kg_triples_preview"]["items"]
+    skipped_atomic_notes = index_artifacts["kg_triples_preview"].get("skipped_atomic_notes") or {}
+    index_summary = {
+        "entity_count": len(index_artifacts["entity_index"]["entities"]),
+        "event_count": len(index_artifacts["event_index"]["event_index"]),
+        "memory_count": len(memory_index_items),
+        "graph_ready_memory_count": sum(1 for item in memory_index_items if item.get("graph_ready") is True),
+        "persona_ready_memory_count": sum(1 for item in memory_index_items if item.get("persona_ready") is True),
+        "kg_triple_count": len(kg_triples_items),
+        "skipped_atomic_note_count": int(skipped_atomic_notes.get("count") or 0),
+        "conflict_count": len(index_artifacts["conflict_queue"]["items"]),
+        "review_count": len(index_artifacts["review_queue"]["items"]),
+        "review_highlight_count": len(review_highlights["items"]),
+        "llm_diagnostic_count": llm_diagnostic_count,
+        "retry_candidate_count": len(retry_candidates["items"]),
+    }
+    ready_for_downstream = _report_ready_for_downstream(outputs, dry_run=dry_run)
+    retry_recommended = any(output.get("retry_recommended") is True for output in outputs)
     report = {
         "schema_version": 1,
         "artifact_type": "translation_memory_sample_report",
         "overall_status": overall_status,
         "dry_run": dry_run,
         "preflight_ready": bool(dry_run and outputs),
-        "ready_for_downstream": _report_ready_for_downstream(outputs, dry_run=dry_run),
-        "retry_recommended": any(output.get("retry_recommended") is True for output in outputs),
+        "ready_for_downstream": ready_for_downstream,
+        "retry_recommended": retry_recommended,
         "run_id": run_id,
         "log_dir": str(log_dir),
         "runtime_log_path": str(runtime_log_path),
@@ -318,17 +337,14 @@ def run_translation_memory_sample(
             for key, filename in sorted(INDEX_FILENAMES.items())
         },
         "summary": manifest["summary"],
-        "index_summary": {
-            "entity_count": len(index_artifacts["entity_index"]["entities"]),
-            "event_count": len(index_artifacts["event_index"]["event_index"]),
-            "memory_count": len(index_artifacts["memory_index"]["memory_index"]),
-            "kg_triple_count": len(index_artifacts["kg_triples_preview"]["items"]),
-            "conflict_count": len(index_artifacts["conflict_queue"]["items"]),
-            "review_count": len(index_artifacts["review_queue"]["items"]),
-            "review_highlight_count": len(review_highlights["items"]),
-            "llm_diagnostic_count": llm_diagnostic_count,
-            "retry_candidate_count": len(retry_candidates["items"]),
-        },
+        "index_summary": index_summary,
+        "semantic_readiness": _semantic_readiness(
+            outputs,
+            index_summary,
+            dry_run=dry_run,
+            ready_for_downstream=ready_for_downstream,
+            retry_recommended=retry_recommended,
+        ),
         "outputs": outputs,
     }
     write_json(report_path, report)
@@ -459,6 +475,42 @@ def _report_ready_for_downstream(outputs: list[dict[str, Any]], *, dry_run: bool
     if not outputs:
         return False
     return all(output.get("ready_for_downstream") is True for output in outputs)
+
+
+def _semantic_readiness(
+    outputs: list[dict[str, Any]],
+    index_summary: dict[str, Any],
+    *,
+    dry_run: bool,
+    ready_for_downstream: bool,
+    retry_recommended: bool,
+) -> dict[str, Any]:
+    graph_reasons: list[str] = []
+    if dry_run:
+        graph_reasons.append("dry_run")
+    if not outputs:
+        graph_reasons.append("no_outputs")
+    if not ready_for_downstream:
+        graph_reasons.append("not_ready_for_downstream")
+    if retry_recommended:
+        graph_reasons.append("retry_recommended")
+    if int(index_summary.get("memory_count") or 0) <= 0:
+        graph_reasons.append("empty_memory_index")
+    if int(index_summary.get("kg_triple_count") or 0) <= 0:
+        graph_reasons.append("empty_kg_triples")
+    if int(index_summary.get("entity_count") or 0) <= 0:
+        graph_reasons.append("empty_entity_index")
+
+    persona_reasons = list(graph_reasons)
+    if int(index_summary.get("persona_ready_memory_count") or 0) <= 0:
+        persona_reasons.append("empty_persona_ready_memory")
+
+    return {
+        "graph_rag_ready": not graph_reasons,
+        "graph_rag_blockers": graph_reasons,
+        "persona_memory_ready": not persona_reasons,
+        "persona_memory_blockers": persona_reasons,
+    }
 
 
 def _retry_recommended(output: dict[str, Any], *, dry_run: bool) -> bool:

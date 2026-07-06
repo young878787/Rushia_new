@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from rushia_memory.io import write_json
-from rushia_memory.memory_tagger.artifacts import build_stream_summary_artifact
+from rushia_memory.memory_tagger.artifacts import build_stream_memory_artifact, build_stream_summary_artifact
 from rushia_memory.validation import validate_translation_memory_outputs
 
 
@@ -49,6 +49,66 @@ class RushiaMemoryValidationTests(unittest.TestCase):
         self.assertEqual(artifact["selected_segment_count"], 3)
         self.assertEqual(artifact["translated_ok_segment_count"], 2)
         self.assertEqual(artifact["translated_segment_count"], 2)
+
+    def test_stream_memory_artifact_records_content_and_persona_review_scope(self) -> None:
+        artifact = build_stream_memory_artifact(
+            {
+                "source_path": "data_cleaned/雜談/sample.json",
+                "bilingual_path": "data_translated/雜談/sample.bilingual.json",
+                "input_fingerprint": "sha256:test",
+                "provider": "opencode",
+                "model": "test-model",
+                "reasoning_mode": "disabled",
+            },
+            "data_memory/雜談/sample.stream_summary.json",
+            memory_payload={
+                "atomic_notes": [],
+                "event_items": [],
+                "memory_items": [
+                    {
+                        "memory_id": "m1",
+                        "title": "健康記憶",
+                        "needs_review": True,
+                        "support_level": "explicit",
+                        "review_flags": ["health"],
+                    }
+                ],
+            },
+        )
+
+        self.assertTrue(artifact["needs_review"])
+        self.assertEqual(artifact["review_scope"], ["persona"])
+        self.assertEqual(artifact["review_flags"], ["health"])
+        self.assertEqual(artifact["content_review_reasons"], [])
+        self.assertEqual(artifact["persona_review_reasons"], ["health"])
+
+    def test_stream_memory_artifact_infers_persona_review_scope_without_item_flags(self) -> None:
+        artifact = build_stream_memory_artifact(
+            {
+                "source_path": "data_cleaned/雜談/sample.json",
+                "input_fingerprint": "sha256:test",
+                "context_pack_version": "wiki-pack-v1",
+            },
+            "data_memory/雜談/sample.stream_summary.json",
+            memory_payload={
+                "atomic_notes": [],
+                "event_items": [],
+                "memory_items": [
+                    {
+                        "memory_id": "m1",
+                        "category": "relationship",
+                        "title": "對粉絲的強烈獨佔慾",
+                        "summary_zh_tw": "潤羽露西亞表達對粉絲的強烈獨佔慾。",
+                        "needs_review": True,
+                        "support_level": "explicit",
+                    }
+                ],
+            },
+        )
+
+        self.assertEqual(artifact["review_scope"], ["persona"])
+        self.assertIn("relationship", artifact["review_flags"])
+        self.assertIn("possessiveness", artifact["persona_review_reasons"])
 
     def test_validator_accepts_minimal_dry_run_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,7 +187,15 @@ class RushiaMemoryValidationTests(unittest.TestCase):
                 ("human_review_log", "human_review_log.json", "items"),
                 ("wiki_context_pack", "wiki_context_pack.json", "glossary"),
             ]:
-                write_json(index_dir / filename, {"schema_version": 1, "artifact_type": artifact_type, key: []})
+                payload = {"schema_version": 1, "artifact_type": artifact_type, key: []}
+                if artifact_type == "kg_triples_preview":
+                    payload["skipped_atomic_notes"] = {
+                        "count": 0,
+                        "reason_counts": {},
+                        "missing_field_counts": {},
+                        "items": [],
+                    }
+                write_json(index_dir / filename, payload)
             write_json(reports_dir / "review_highlights.json", {
                 "schema_version": 1,
                 "artifact_type": "review_highlights",
@@ -172,6 +240,28 @@ class RushiaMemoryValidationTests(unittest.TestCase):
 
         self.assertFalse(result["ok"])
         self.assertTrue(any("missing evidence_refs" in issue["message"] for issue in result["issues"]))
+
+    def test_validator_rejects_atomic_note_missing_kg_required_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self._run_minimal_validation(
+                root,
+                memory_overrides={
+                    "atomic_notes": [
+                        {
+                            "note_id": "n1",
+                            "subject": "uruha_rushia",
+                            "predicate": "role",
+                            "claim_zh_tw": "潤羽露西亞自稱是死靈法師。",
+                            "support_level": "explicit",
+                            "evidence_refs": [{"segment_index": 0}],
+                        }
+                    ],
+                },
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(any(issue["message"] == "missing object" for issue in result["issues"]))
 
     def test_validator_rejects_summary_without_review_status(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -264,6 +354,49 @@ class RushiaMemoryValidationTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(any("entity has no linked note/event/memory ids" in issue["message"] for issue in result["issues"]))
 
+    def test_validator_rejects_kg_preview_without_skipped_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self._run_minimal_validation(
+                root,
+                kg_triples_preview={
+                    "schema_version": 1,
+                    "artifact_type": "kg_triples_preview",
+                    "items": [],
+                },
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(any(issue["message"] == "missing skipped_atomic_notes" for issue in result["issues"]))
+
+    def test_validator_rejects_inconsistent_object_entity_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self._run_minimal_validation(
+                root,
+                kg_triples_preview={
+                    "schema_version": 1,
+                    "artifact_type": "kg_triples_preview",
+                    "items": [
+                        {
+                            "object": "寶鐘瑪琳",
+                            "object_text": "寶鐘瑪琳",
+                            "object_kind": "text",
+                            "object_entity_id": "houshou_marine",
+                        }
+                    ],
+                    "skipped_atomic_notes": {
+                        "count": 0,
+                        "reason_counts": {},
+                        "missing_field_counts": {},
+                        "items": [],
+                    },
+                },
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(any(issue["message"] == "object_entity_id requires object_kind=entity" for issue in result["issues"]))
+
     def test_validator_rejects_report_without_readiness_contract(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -322,6 +455,7 @@ class RushiaMemoryValidationTests(unittest.TestCase):
         summary_overrides: dict | None = None,
         memory_overrides: dict | None = None,
         entity_index_entities: list[dict] | None = None,
+        kg_triples_preview: dict | None = None,
     ) -> dict:
         translated_dir = root / "data_translated" / "雜談"
         memory_dir = root / "data_memory" / "雜談"
@@ -423,6 +557,15 @@ class RushiaMemoryValidationTests(unittest.TestCase):
             payload = {"schema_version": 1, "artifact_type": artifact_type, key: []}
             if artifact_type == "entity_index" and entity_index_entities is not None:
                 payload[key] = entity_index_entities
+            if artifact_type == "kg_triples_preview":
+                payload["skipped_atomic_notes"] = {
+                    "count": 0,
+                    "reason_counts": {},
+                    "missing_field_counts": {},
+                    "items": [],
+                }
+                if kg_triples_preview is not None:
+                    payload = kg_triples_preview
             write_json(index_dir / filename, payload)
 
         write_json(reports_dir / "review_highlights.json", {

@@ -85,6 +85,8 @@ class RushiaMemoryCliTests(unittest.TestCase):
             self.assertTrue(report["preflight_ready"])
             self.assertFalse(report["ready_for_downstream"])
             self.assertFalse(report["retry_recommended"])
+            self.assertFalse(report["semantic_readiness"]["graph_rag_ready"])
+            self.assertIn("dry_run", report["semantic_readiness"]["graph_rag_blockers"])
 
     def test_run_subcommand_executes_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,7 +211,15 @@ class RushiaMemoryCliTests(unittest.TestCase):
                 ("human_review_log", "human_review_log.json", "items"),
                 ("wiki_context_pack", "wiki_context_pack.json", "glossary"),
             ]:
-                write_json(index_dir / filename, {"schema_version": 1, "artifact_type": artifact_type, key: []})
+                payload = {"schema_version": 1, "artifact_type": artifact_type, key: []}
+                if artifact_type == "kg_triples_preview":
+                    payload["skipped_atomic_notes"] = {
+                        "count": 0,
+                        "reason_counts": {},
+                        "missing_field_counts": {},
+                        "items": [],
+                    }
+                write_json(index_dir / filename, payload)
 
             log_run_dir = root / "logs" / "translation_memory" / "test-run"
             log_run_dir.mkdir(parents=True)
@@ -353,6 +363,9 @@ class RushiaMemoryCliTests(unittest.TestCase):
             self.assertEqual(report["index_summary"]["llm_diagnostic_count"], 1)
             self.assertFalse(report["ready_for_downstream"])
             self.assertTrue(report["retry_recommended"])
+            self.assertFalse(report["semantic_readiness"]["graph_rag_ready"])
+            self.assertIn("retry_recommended", report["semantic_readiness"]["graph_rag_blockers"])
+            self.assertIn("empty_memory_index", report["semantic_readiness"]["graph_rag_blockers"])
             self.assertEqual(report["outputs"][0]["llm_diagnostic_count"], 1)
             self.assertFalse(report["outputs"][0]["ready_for_downstream"])
             self.assertTrue(report["outputs"][0]["retry_recommended"])
