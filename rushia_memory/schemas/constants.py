@@ -20,6 +20,7 @@ ARTIFACT_CONFLICT_QUEUE = "conflict_queue"
 ARTIFACT_REVIEW_QUEUE = "review_queue"
 ARTIFACT_HUMAN_REVIEW_LOG = "human_review_log"
 ARTIFACT_REVIEW_HIGHLIGHTS = "review_highlights"
+ARTIFACT_REVIEW_DASHBOARD = "review_dashboard"
 
 PROMPT_VERSION_TRANSLATION = "translation-v3"
 PROMPT_VERSION_STREAM_SUMMARY = "stream-summary-v1"

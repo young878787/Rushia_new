@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from rushia_memory.indexing import INDEX_FILENAMES, build_global_index_artifacts, refresh_global_index_artifacts
+from rushia_memory.review import approve_all_pending_memory_reviews
 
 
 class RushiaMemoryIndexingTests(unittest.TestCase):
@@ -561,6 +562,12 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
             for filename in INDEX_FILENAMES.values():
                 payload = json.loads((index_dir / filename).read_text(encoding="utf-8"))
                 self.assertEqual(payload["schema_version"], 1)
+            dashboard = json.loads((index_dir / "review_queue_dashboard.json").read_text(encoding="utf-8"))
+            template = json.loads((index_dir / "review_decisions.template.json").read_text(encoding="utf-8"))
+            self.assertEqual(dashboard["artifact_type"], "review_dashboard")
+            self.assertEqual(dashboard["summary"]["total"], len(artifacts["review_queue"]["items"]))
+            self.assertTrue((index_dir / "review_queue_dashboard.md").exists())
+            self.assertEqual(len(template["items"]), dashboard["summary"]["pending"])
 
     def test_event_scoped_stable_profile_goes_to_review_queue(self) -> None:
         artifacts = build_global_index_artifacts(
@@ -606,6 +613,47 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
             self.assertEqual(artifacts["human_review_log"], existing_log)
             persisted = json.loads((index_dir / "human_review_log.json").read_text(encoding="utf-8"))
             self.assertEqual(persisted["items"], existing_log["items"])
+            dashboard = json.loads((index_dir / "review_queue_dashboard.json").read_text(encoding="utf-8"))
+            self.assertEqual(dashboard["source_generated_at"]["human_review_log"], existing_log["generated_at"])
+
+    def test_refresh_materializes_approved_memory_review_as_index_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            memory_dir = Path(tmp) / "memory"
+            index_dir = Path(tmp) / "index"
+            memory_dir.mkdir()
+            self._write_json(
+                memory_dir / "sample.memory.json",
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m1",
+                            "category": "stable_profile",
+                            "title": "One stream profile",
+                            "stability": "event_scoped",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "related_event_ids": ["e1"],
+                            "needs_review": True,
+                        }
+                    ]
+                ),
+            )
+
+            first = refresh_global_index_artifacts(memory_dir=memory_dir, index_dir=index_dir)
+            appended = approve_all_pending_memory_reviews(
+                index_dir / "human_review_log.json",
+                first["review_dashboard"],
+                reviewer="test-reviewer",
+                decision_note="Confirmed by test reviewer.",
+            )
+            refreshed = refresh_global_index_artifacts(memory_dir=memory_dir, index_dir=index_dir)
+
+            self.assertEqual(len(appended), 1)
+            memory = refreshed["memory_index"]["memory_index"][0]
+            self.assertFalse(memory["needs_review"])
+            self.assertEqual(memory["human_review"]["action"], "approve_as_event_scoped")
+            self.assertEqual(memory["persona_gate"], "blocked_human_review_approve_as_event_scoped")
+            self.assertEqual(refreshed["review_dashboard"]["summary"]["decided"], 1)
 
     def test_entity_index_backfills_links_from_subject_related_entities_and_participants(self) -> None:
         artifacts = build_global_index_artifacts(

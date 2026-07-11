@@ -67,54 +67,105 @@ def _memory_text(item: dict[str, Any]) -> str:
     return "\n".join(part for part in (title, summary) if part)
 
 
+def _supporting_documents(index_dir: Path) -> tuple[list[tuple[str, str, str]], int]:
+    documents: list[tuple[str, str, str]] = []
+    candidate_count = 0
+
+    triple_items = first_existing_list(read_json(index_dir / "kg_triples_preview.json"), "items", "triples")
+    candidate_count += len(triple_items)
+    for item in triple_items:
+        if item.get("needs_review") is True:
+            continue
+        triple_id = str(item.get("triple_id") or "").strip()
+        claim = str(item.get("claim_zh_tw") or "").strip()
+        if triple_id and claim:
+            documents.append(("triple", claim, f"data://triple/{triple_id}"))
+
+    entity_items = first_existing_list(
+        read_json(index_dir / "entity_index.json"), "entities", "entity_index", "items"
+    )
+    candidate_count += len(entity_items)
+    for item in entity_items:
+        entity_id = str(item.get("entity_id") or item.get("canonical_entity_id") or "").strip()
+        display_name = str(
+            item.get("display_name_zh")
+            or item.get("display_name")
+            or item.get("display_name_ja")
+            or ""
+        ).strip()
+        if entity_id and display_name:
+            documents.append(("entity", display_name, f"data://entity/{entity_id}"))
+
+    event_items = first_existing_list(read_json(index_dir / "event_index.json"), "event_index", "events", "items")
+    candidate_count += len(event_items)
+    for item in event_items:
+        if item.get("needs_review") is True:
+            continue
+        event_id = str(item.get("event_id") or "").strip()
+        text = _memory_text(item)
+        if event_id and text:
+            documents.append(("event", text, f"data://event/{event_id}"))
+
+    return documents, candidate_count
+
+
 def build_projection(index_dir: Path, *, mode: str, poc_limit: int | None) -> Projection:
     if mode == "publish":
         view = read_json(index_dir / "graph_memory_publishable.json")
-        candidates = first_existing_list(view, "items")
-        invalid = [item for item in candidates if item.get("graph_publishable") is not True]
+        memory_candidates = first_existing_list(view, "items")
+        invalid = [item for item in memory_candidates if item.get("graph_publishable") is not True]
         if invalid:
             raise ProjectionBlocked("publishable view contains graph_publishable != true items")
-        if not candidates:
+        if not memory_candidates:
             blockers = view.get("graph_quality_blockers", []) if isinstance(view, dict) else []
             raise ProjectionBlocked(
                 "publishable view is empty; "
                 f"blockers={blockers}. "
                 "Production publish remains blocked. To explicitly rebuild the local "
                 "LightRAG PoC from reviewed, evidence-backed graph-ready memories, use "
-                "--projection-mode poc --poc-limit N (N must be a positive explicit limit)."
+                "--projection-mode poc. Add --poc-limit N only when a smaller sample is needed."
             )
-        selected = candidates
-        skipped = 0
+        memory_selected = memory_candidates
     elif mode == "poc":
         if poc_limit is not None and poc_limit <= 0:
             raise ProjectionBlocked("--poc-limit must be positive when provided")
         memory_index = read_json(index_dir / "memory_index.json")
-        candidates = first_existing_list(memory_index, "memory_index", "items")
-        eligible = [
+        memory_candidates = first_existing_list(memory_index, "memory_index", "items")
+        memory_selected = [
             item
-            for item in candidates
+            for item in memory_candidates
             if item.get("graph_ready") is True
             and item.get("needs_review") is not True
             and _has_evidence(item)
         ]
-        selected = eligible if poc_limit is None else eligible[:poc_limit]
-        skipped = len(candidates) - len(selected)
-        if not selected:
+        if not memory_selected:
             raise ProjectionBlocked("no graph-ready, reviewed, evidence-backed memories are eligible for PoC")
     else:
         raise ValueError(f"unsupported projection mode: {mode}")
 
-    docs: list[tuple[str, str]] = []
-    for item in selected:
+    docs: list[tuple[str, str, str]] = []
+    for item in memory_selected:
         memory_id = str(item.get("canonical_memory_id") or "").strip()
         text = _memory_text(item)
         if not memory_id or not text:
             raise ProjectionBlocked("selected memory is missing canonical_memory_id or natural-language text")
-        docs.append((text, f"data://memory/{memory_id}"))
+        docs.append(("memory", text, f"data://memory/{memory_id}"))
+
+    supporting_docs, supporting_candidate_count = _supporting_documents(index_dir)
+    docs.extend(supporting_docs)
+    eligible_count = len(docs)
+    if mode == "poc" and poc_limit is not None:
+        docs = docs[:poc_limit]
+
+    selected_by_type = {
+        kind: sum(1 for doc_kind, _text, _source in docs if doc_kind == kind)
+        for kind in ("memory", "triple", "entity", "event")
+    }
+    total_candidate_count = len(memory_candidates) + supporting_candidate_count
 
     payload = {
-        "texts": [text for text, _source in docs],
-        "file_sources": [source for _text, source in docs],
+        "texts": [text for _kind, text, _source in docs],
+        "file_sources": [source for _kind, _text, source in docs],
         "chunking": {
             "strategy": "recursive_character",
             "params": {
@@ -126,11 +177,12 @@ def build_projection(index_dir: Path, *, mode: str, poc_limit: int | None) -> Pr
         payload=payload,
         summary={
             "mode": mode,
-            "selected": len(selected),
-            "eligible": len(candidates) if mode == "publish" else len(eligible),
+            "selected": len(docs),
+            "selected_by_type": selected_by_type,
+            "eligible": eligible_count,
             "limit": poc_limit,
-            "skipped": skipped,
-            "blocked": max(0, len(candidates) - len(selected)),
+            "skipped": max(0, total_candidate_count - len(docs)),
+            "blocked": max(0, total_candidate_count - eligible_count),
             "file_sources": payload["file_sources"],
         },
     )
@@ -368,7 +420,7 @@ def add_payload_args(parser: argparse.ArgumentParser) -> None:
         "--poc-limit",
         type=int,
         default=None,
-        help="Optional positive PoC memory limit; omit to process all eligible memories",
+        help="Optional positive PoC document limit; omit to process all eligible artifact types",
     )
     parser.add_argument("--chunking-strategy", default="recursive_character", help="LightRAG chunking strategy")
     parser.add_argument("--chunk-token-size", type=int, default=1000, help="LightRAG chunk token size")

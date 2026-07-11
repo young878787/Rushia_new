@@ -5,7 +5,13 @@ from pathlib import Path
 from typing import Any
 
 from rushia_memory.io import now_taipei_iso, read_json, stable_text_id, write_json
-from rushia_memory.review import build_conflict_queue, build_human_review_log, build_review_queue
+from rushia_memory.review import (
+    build_conflict_queue,
+    build_human_review_log,
+    build_review_queue,
+    review_target_fingerprint,
+    write_review_dashboard_artifacts,
+)
 from rushia_memory.schemas import SCHEMA_VERSION
 from rushia_memory.schemas.constants import (
     ARTIFACT_CONFLICT_QUEUE,
@@ -61,8 +67,10 @@ def refresh_global_index_artifacts(
     existing_review_log = _read_existing_human_review_log(output_dir / INDEX_FILENAMES["human_review_log"])
     if existing_review_log is not None:
         artifacts["human_review_log"] = existing_review_log
+        _materialize_memory_review_decisions(artifacts)
     for key, filename in INDEX_FILENAMES.items():
         write_json(output_dir / filename, artifacts[key])
+    artifacts["review_dashboard"] = write_review_dashboard_artifacts(output_dir, artifacts)
     return artifacts
 
 
@@ -534,6 +542,131 @@ def _read_existing_human_review_log(path: Path) -> dict[str, Any] | None:
     if not isinstance(payload.get("items"), list):
         return None
     return payload
+
+
+def _materialize_memory_review_decisions(artifacts: dict[str, Any]) -> None:
+    """Apply valid human decisions as an index-only overlay.
+
+    Raw stream-memory artifacts remain immutable; the overlay is rebuilt from the
+    append-only review log every time the global index is refreshed.
+    """
+    memory_items = _dict_list(artifacts.get("memory_index", {}).get("memory_index"))
+    memories = {
+        str(item.get("canonical_memory_id") or ""): item
+        for item in memory_items
+        if str(item.get("canonical_memory_id") or "").strip()
+    }
+    review_items = _dict_list(artifacts.get("review_queue", {}).get("items"))
+    review_by_id = {
+        str(item.get("review_id") or ""): item
+        for item in review_items
+        if str(item.get("review_id") or "").strip()
+    }
+    decisions_by_review: dict[str, dict[str, Any]] = {}
+    for decision in _dict_list(artifacts.get("human_review_log", {}).get("items")):
+        review_id = str(decision.get("review_id") or "").strip()
+        if review_id:
+            decisions_by_review[review_id] = decision
+
+    applied_review_ids: set[str] = set()
+    for review_id, decision in decisions_by_review.items():
+        queued = review_by_id.get(review_id)
+        if not queued or queued.get("target_type") != "memory":
+            continue
+        target_id = str(queued.get("target_id") or "").strip()
+        memory = memories.get(target_id)
+        if memory is None:
+            continue
+        if decision.get("target_type") != "memory" or str(decision.get("target_id") or "") != target_id:
+            continue
+        action = str(decision.get("action") or "").strip()
+        if action not in set(queued.get("suggested_actions") or []):
+            continue
+        recorded_fingerprint = str(decision.get("target_fingerprint") or "")
+        if recorded_fingerprint and recorded_fingerprint != review_target_fingerprint(queued, memory):
+            continue
+        if action == "keep_pending":
+            continue
+
+        memory["needs_review"] = False
+        memory["human_review"] = {
+            "review_id": review_id,
+            "decision_id": decision.get("decision_id"),
+            "action": action,
+            "reviewer": decision.get("reviewer"),
+            "reviewed_at": decision.get("reviewed_at"),
+        }
+        if action == "downgrade_to_session":
+            memory["effective_stability_level"] = "session_scoped"
+        if action in {"approve_as_event_scoped", "downgrade_to_session", "reject_persona"}:
+            memory["persona_review_override"] = action
+        applied_review_ids.add(review_id)
+
+    graph_quality_blockers = list(
+        artifacts.get("graph_memory_publishable", {}).get("graph_quality_blockers") or []
+    )
+    generated_at = str(artifacts.get("memory_index", {}).get("generated_at") or now_taipei_iso())
+    for memory in memory_items:
+        if memory.get("human_review"):
+            _refresh_effective_memory_gates(memory, graph_quality_blockers=graph_quality_blockers)
+
+    for decision in _dict_list(artifacts.get("merge_decisions", {}).get("decisions")):
+        memory = memories.get(str(decision.get("canonical_memory_id") or ""))
+        if memory is not None:
+            decision["needs_review"] = bool(memory.get("needs_review"))
+
+    artifacts["graph_memory_publishable"] = _memory_view_artifact(
+        ARTIFACT_GRAPH_MEMORY_PUBLISHABLE,
+        generated_at,
+        [item for item in memory_items if item.get("graph_publishable") is True],
+        extra=_graph_publish_view_metadata(
+            graph_quality_blockers,
+            translation_coverage_summary=artifacts.get("graph_memory_publishable", {}).get(
+                "translation_coverage_summary"
+            ),
+        ),
+    )
+    pending_review_items = [
+        item for item in review_items if str(item.get("review_id") or "") not in applied_review_ids
+    ]
+    artifacts["persona_memory_candidates"] = _memory_view_artifact(
+        ARTIFACT_PERSONA_MEMORY_CANDIDATES,
+        generated_at,
+        _persona_memory_candidates(memory_items, pending_review_items),
+    )
+    artifacts["persona_memory_publishable"] = _memory_view_artifact(
+        ARTIFACT_PERSONA_MEMORY_PUBLISHABLE,
+        generated_at,
+        [item for item in memory_items if item.get("persona_ready") is True and item.get("needs_review") is not True],
+    )
+
+
+def _refresh_effective_memory_gates(memory: dict[str, Any], *, graph_quality_blockers: list[str]) -> None:
+    support_levels = set(memory.get("support_levels") or [])
+    stability_levels = set(memory.get("stability_levels") or [])
+    if memory.get("effective_stability_level"):
+        stability_levels = {str(memory["effective_stability_level"])}
+    memory["graph_ready"] = bool(
+        memory.get("needs_review") is not True
+        and "inferred" not in support_levels
+        and _confidence(memory.get("confidence_score")) >= 0.75
+        and "stable" in stability_levels
+    )
+    graph_gate = _graph_publish_gate(memory, graph_quality_blockers=graph_quality_blockers)
+    memory["graph_publishable"] = graph_gate["ready"]
+    memory["graph_publish_gate"] = graph_gate["status"]
+    memory["graph_publish_reasons"] = graph_gate["reasons"]
+
+    persona_override = str(memory.get("persona_review_override") or "")
+    if persona_override:
+        memory["persona_ready"] = False
+        memory["persona_gate"] = f"blocked_human_review_{persona_override}"
+        memory["persona_ready_reasons"] = [f"human_review_{persona_override}"]
+        return
+    persona_gate = _persona_gate(memory)
+    memory["persona_ready"] = persona_gate["ready"]
+    memory["persona_gate"] = persona_gate["status"]
+    memory["persona_ready_reasons"] = persona_gate["reasons"]
 
 
 def _canonical_memory_key(item: dict[str, Any]) -> str:

@@ -11,7 +11,7 @@ import requests
 from tqdm import tqdm
 
 from .indexing import INDEX_FILENAMES, refresh_global_index_artifacts
-from .io import write_json
+from .io import read_json, write_json
 from .manifest import build_input_manifest
 from .memory_tagger import (
     build_stream_memory_artifact,
@@ -19,7 +19,14 @@ from .memory_tagger import (
     summarize_stream,
     tag_stream_memory,
 )
-from .review import write_review_highlights
+from .review import (
+    approve_all_pending_memory_reviews,
+    build_review_dashboard,
+    build_review_decisions_template,
+    write_review_dashboard_json,
+    write_review_dashboard_markdown,
+    write_review_highlights,
+)
 from .translation import (
     build_bilingual_artifact,
     create_client_from_env,
@@ -34,6 +41,9 @@ DEFAULT_INPUT_DIR = "data_cleaned"
 DEFAULT_TRANSLATED_DIR = "data_translated"
 DEFAULT_MEMORY_DIR = "data_memory"
 DEFAULT_INDEX_DIR = "data_memory/index"
+DEFAULT_REVIEW_DASHBOARD_JSON_FILENAME = "review_queue_dashboard.json"
+DEFAULT_REVIEW_DASHBOARD_MD_FILENAME = "review_queue_dashboard.md"
+DEFAULT_REVIEW_DECISIONS_TEMPLATE_FILENAME = "review_decisions.template.json"
 DEFAULT_LOG_ROOT = "logs/translation_memory"
 DEFAULT_REPORT_FILENAME = "translation_memory_sample_report.json"
 DEFAULT_MANIFEST_FILENAME = "input_manifest.json"
@@ -774,6 +784,29 @@ def build_root_arg_parser() -> argparse.ArgumentParser:
     probe_parser = subparsers.add_parser("probe", help="Probe OpenCode auth and translation JSON contract.")
     _add_probe_arguments(probe_parser)
 
+    review_parser = subparsers.add_parser("review", help="Export or inspect the human review dashboard.")
+    review_subparsers = review_parser.add_subparsers(dest="review_command", required=True)
+    export_parser = review_subparsers.add_parser("export", help="Write dashboard JSON, Markdown, and template.")
+    _add_review_common_arguments(export_parser)
+    export_parser.add_argument("--output-dir", default=None)
+    export_parser.add_argument("--status", choices=("pending", "decided", "stale", "orphaned"))
+    export_parser.add_argument("--priority", choices=("high", "medium", "low"))
+    export_parser.add_argument("--review-type")
+    export_parser.add_argument("--target-type", choices=("memory", "conflict"))
+    status_parser = review_subparsers.add_parser("status", help="Print the complete dashboard summary as JSON.")
+    _add_review_common_arguments(status_parser)
+    approve_all_parser = review_subparsers.add_parser(
+        "approve-all-memory",
+        help="Append approval decisions for every pending memory review target.",
+    )
+    _add_review_common_arguments(approve_all_parser)
+    approve_all_parser.add_argument("--reviewer", required=True)
+    approve_all_parser.add_argument(
+        "--note",
+        default="Reviewer confirmed all current memory review targets.",
+    )
+    approve_all_parser.add_argument("--yes", action="store_true", help="Required to append human review decisions.")
+
     return parser
 
 
@@ -816,6 +849,82 @@ def _execute_probe(args: argparse.Namespace) -> int:
     result = probe_translation_memory(text=args.text)
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result.get("ok") else 1
+
+
+def _add_review_common_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--index-dir", default=DEFAULT_INDEX_DIR)
+
+
+def _load_review_dashboard(index_dir: str | Path) -> dict[str, Any]:
+    root = Path(index_dir)
+    required = {
+        "review_queue": "review_queue.json",
+        "conflict_queue": "conflict_queue.json",
+        "human_review_log": "human_review_log.json",
+        "memory_index": "memory_index.json",
+        "graph_memory_publishable": "graph_memory_publishable.json",
+        "persona_memory_candidates": "persona_memory_candidates.json",
+        "persona_memory_publishable": "persona_memory_publishable.json",
+    }
+    payloads = {key: read_json(root / filename) for key, filename in required.items()}
+    return build_review_dashboard(**payloads)
+
+
+def _execute_review(args: argparse.Namespace) -> int:
+    dashboard = _load_review_dashboard(args.index_dir)
+    if args.review_command == "status":
+        print(json.dumps(dashboard["summary"], ensure_ascii=False))
+        return 1 if dashboard["summary"].get("orphaned") else 0
+    if args.review_command == "export":
+        output_dir = Path(args.output_dir or args.index_dir)
+        json_path = output_dir / DEFAULT_REVIEW_DASHBOARD_JSON_FILENAME
+        md_path = output_dir / DEFAULT_REVIEW_DASHBOARD_MD_FILENAME
+        template_path = output_dir / DEFAULT_REVIEW_DECISIONS_TEMPLATE_FILENAME
+        write_review_dashboard_json(json_path, dashboard)
+        write_review_dashboard_markdown(
+            md_path,
+            dashboard,
+            status=args.status,
+            priority=args.priority,
+            review_type=args.review_type,
+            target_type=args.target_type,
+        )
+        write_json(template_path, build_review_decisions_template(dashboard))
+        print(json.dumps({"summary": dashboard["summary"], "json_path": str(json_path), "md_path": str(md_path), "template_path": str(template_path)}, ensure_ascii=False))
+        return 1 if dashboard["summary"].get("orphaned") else 0
+    if args.review_command == "approve-all-memory":
+        pending_count = sum(
+            item.get("target_type") == "memory" and item.get("status") == "pending"
+            for item in dashboard.get("items", [])
+            if isinstance(item, dict)
+        )
+        if not args.yes:
+            print(json.dumps({"pending_memory_review_count": pending_count, "dry_run": True}, ensure_ascii=False))
+            return 0
+        index_dir = Path(args.index_dir)
+        appended = approve_all_pending_memory_reviews(
+            index_dir / "human_review_log.json",
+            dashboard,
+            reviewer=args.reviewer,
+            decision_note=args.note,
+        )
+        existing_graph_view = read_json(index_dir / "graph_memory_publishable.json")
+        refreshed = refresh_global_index_artifacts(
+            memory_dir=DEFAULT_MEMORY_DIR,
+            index_dir=index_dir,
+            translation_coverage_summary=existing_graph_view.get("translation_coverage_summary"),
+        )
+        print(
+            json.dumps(
+                {
+                    "approved_memory_review_count": len(appended),
+                    "review_summary": refreshed["review_dashboard"]["summary"],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    raise ValueError(f"Unsupported review command: {args.review_command}")
 
 
 def _namespace_to_kwargs(args: argparse.Namespace, *, skip: set[str] | None = None) -> dict[str, Any]:
@@ -930,6 +1039,8 @@ def main(argv: list[str] | None = None) -> int:
         return _execute_validate(args)
     if args.command == "probe":
         return _execute_probe(args)
+    if args.command == "review":
+        return _execute_review(args)
     raise ValueError(f"Unsupported command: {args.command}")
 
 

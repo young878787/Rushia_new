@@ -72,6 +72,68 @@ class LightRagMemorySyncTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        (root / "kg_triples_preview.json").write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "triple_id": "triple-safe",
+                            "claim_zh_tw": "潤羽露西亞喜歡唱歌。",
+                            "needs_review": False,
+                            "source_path": "data_cleaned/直播.json",
+                            "note_id": "note-internal",
+                        },
+                        {
+                            "triple_id": "triple-review",
+                            "claim_zh_tw": "這筆需要審核。",
+                            "needs_review": True,
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (root / "entity_index.json").write_text(
+            json.dumps(
+                {
+                    "entities": [
+                        {
+                            "entity_id": "uruha_rushia",
+                            "display_name_zh": "潤羽露西亞",
+                            "display_name_ja": "潤羽るしあ",
+                            "aliases": ["露西亞", "潤羽るしあ"],
+                            "source_paths": ["data_cleaned/直播.json"],
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (root / "event_index.json").write_text(
+            json.dumps(
+                {
+                    "event_index": [
+                        {
+                            "event_id": "event-safe",
+                            "title": "生日直播",
+                            "summary_zh_tw": "露西亞舉辦生日直播。",
+                            "needs_review": False,
+                            "source_path": "data_cleaned/生日.json",
+                        },
+                        {
+                            "event_id": "event-review",
+                            "title": "待審活動",
+                            "summary_zh_tw": "這筆需要審核。",
+                            "needs_review": True,
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
 
     def test_publish_projection_uses_publishable_view_and_hides_metadata(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -80,9 +142,13 @@ class LightRagMemorySyncTests(unittest.TestCase):
 
             projection = sync.build_projection(root, mode="publish", poc_limit=None)
 
-        self.assertEqual(projection.summary["selected"], 1)
-        self.assertEqual(projection.payload["file_sources"], ["data://memory/memory-publishable"])
-        text = projection.payload["texts"][0]
+        self.assertEqual(projection.summary["selected"], 4)
+        self.assertEqual(
+            projection.summary["selected_by_type"],
+            {"memory": 1, "triple": 1, "entity": 1, "event": 1},
+        )
+        self.assertEqual(projection.payload["file_sources"][0], "data://memory/memory-publishable")
+        text = "\n".join(projection.payload["texts"])
         self.assertIn("可發布記憶", text)
         self.assertIn("潤羽露西亞喜歡唱歌。", text)
         for leaked in (".json", "source_paths", "aliases", "internal-1", "graph_publishable"):
@@ -100,7 +166,7 @@ class LightRagMemorySyncTests(unittest.TestCase):
             with self.assertRaises(sync.ProjectionBlocked) as raised:
                 sync.build_projection(root, mode="publish", poc_limit=None)
 
-        self.assertIn("--projection-mode poc --poc-limit N", str(raised.exception))
+            self.assertIn("--projection-mode poc", str(raised.exception))
 
     def test_poc_projection_is_explicit_limited_and_evidence_backed(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -120,9 +186,13 @@ class LightRagMemorySyncTests(unittest.TestCase):
 
             projection = sync.build_projection(root, mode="poc", poc_limit=None)
 
-        self.assertEqual(projection.summary["selected"], 1)
-        self.assertEqual(projection.summary["eligible"], 1)
+        self.assertEqual(projection.summary["selected"], 4)
+        self.assertEqual(projection.summary["eligible"], 4)
         self.assertEqual(projection.summary["limit"], None)
+        self.assertEqual(
+            projection.summary["selected_by_type"],
+            {"memory": 1, "triple": 1, "entity": 1, "event": 1},
+        )
 
     def test_refresh_checks_projection_before_reset(self) -> None:
         args = argparse.Namespace(

@@ -157,7 +157,12 @@ class RushiaMemoryCliTests(unittest.TestCase):
 
             self.assertEqual(exit_code, 0)
             self.assertIn("完成 translation memory pipeline", stdout.getvalue())
-            self.assertTrue((root / "data_memory" / "index" / "memory_index.json").exists())
+            index_dir = root / "data_memory" / "index"
+            self.assertTrue((index_dir / "memory_index.json").exists())
+            self.assertTrue((index_dir / "human_review_log.json").exists())
+            self.assertTrue((index_dir / "review_queue_dashboard.json").exists())
+            self.assertTrue((index_dir / "review_queue_dashboard.md").exists())
+            self.assertTrue((index_dir / "review_decisions.template.json").exists())
 
     def test_validate_subcommand_reports_success(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
