@@ -13,6 +13,9 @@ REQUIRED_INDEX_ARTIFACTS = {
     "entity_index": "entity_index.json",
     "event_index": "event_index.json",
     "global_memory_index": "memory_index.json",
+    "graph_memory_publishable": "graph_memory_publishable.json",
+    "persona_memory_candidates": "persona_memory_candidates.json",
+    "persona_memory_publishable": "persona_memory_publishable.json",
     "kg_triples_preview": "kg_triples_preview.json",
     "merge_decisions": "merge_decisions.json",
     "conflict_queue": "conflict_queue.json",
@@ -103,10 +106,7 @@ def _validate_report(data: dict[str, Any], path: Path, issues: list[dict[str, st
     for field in ("overall_status", "ready_for_downstream", "retry_recommended", "retry_candidates_path"):
         if field not in data:
             _issue(issues, str(path), f"missing {field}")
-    if (
-        data.get("overall_status") == "ready"
-        and data.get("ready_for_downstream") is not True
-    ):
+    if data.get("overall_status") == "ready" and data.get("ready_for_downstream") is not True:
         _issue(issues, str(path), "ready report must be ready_for_downstream")
     if data.get("dry_run") is True and data.get("ready_for_downstream") is True:
         _issue(issues, str(path), "dry_run report cannot be ready_for_downstream")
@@ -125,7 +125,15 @@ def _validate_report(data: dict[str, Any], path: Path, issues: list[dict[str, st
         _issue(issues, str(retry_candidates_path), "retry_recommended report requires retry candidates")
     for index, item in enumerate(items):
         item_path = f"{retry_candidates_path}#items[{index}]"
-        for field in ("source_path", "failed_stages", "reason", "translation_status_counts", "summary_status", "memory_status", "stage_errors"):
+        for field in (
+            "source_path",
+            "failed_stages",
+            "reason",
+            "translation_status_counts",
+            "summary_status",
+            "memory_status",
+            "stage_errors",
+        ):
             if field not in item:
                 _issue(issues, item_path, f"missing {field}")
         if not _string_list(item.get("failed_stages")):
@@ -134,7 +142,14 @@ def _validate_report(data: dict[str, Any], path: Path, issues: list[dict[str, st
 
 def _validate_stream_summary(data: dict[str, Any], path: str, issues: list[dict[str, str]]) -> None:
     _validate_root(data, "stream_summary", path, issues)
-    for field in ("source_path", "bilingual_path", "input_fingerprint", "summary_id", "prompt_version", "review_status"):
+    for field in (
+        "source_path",
+        "bilingual_path",
+        "input_fingerprint",
+        "summary_id",
+        "prompt_version",
+        "review_status",
+    ):
         if not data.get(field):
             _issue(issues, path, f"missing {field}")
     translated_segment_count = data.get("translated_segment_count")
@@ -260,15 +275,20 @@ def _validate_summary_memory_alignment(
 
 
 def _validate_index_artifacts(index_dir: Path, issues: list[dict[str, str]]) -> None:
+    loaded_artifacts: dict[str, dict[str, Any]] = {}
     for artifact_type, filename in REQUIRED_INDEX_ARTIFACTS.items():
         path = index_dir / filename
         data = _read_required_json(path, issues, artifact_type)
         if data:
+            loaded_artifacts[artifact_type] = data
             _validate_root(data, artifact_type, str(path), issues)
             if artifact_type == "entity_index":
                 _validate_entity_index(data, str(path), issues)
+            if artifact_type in {"graph_memory_publishable", "persona_memory_candidates", "persona_memory_publishable"}:
+                _validate_memory_view(data, artifact_type, str(path), issues)
             if artifact_type == "kg_triples_preview":
                 _validate_kg_triples_preview(data, str(path), issues)
+    _validate_graph_publishable_cross_artifacts(index_dir, loaded_artifacts, issues)
     merge_decisions = index_dir / "merge_decisions.json"
     if merge_decisions.exists():
         data = read_json(merge_decisions)
@@ -283,8 +303,7 @@ def _validate_entity_index(data: dict[str, Any], path: str, issues: list[dict[st
         if not str(entity.get("entity_id") or "").strip():
             _issue(issues, entity_path, "missing entity_id")
         if _string_list(entity.get("source_paths")) and not any(
-            _string_list(entity.get(field))
-            for field in ("atomic_note_ids", "event_ids", "memory_ids")
+            _string_list(entity.get(field)) for field in ("atomic_note_ids", "event_ids", "memory_ids")
         ):
             _issue(issues, entity_path, "entity has no linked note/event/memory ids")
 
@@ -321,6 +340,104 @@ def _validate_kg_triples_preview(data: dict[str, Any], path: str, issues: list[d
             _issue(issues, item_path, "missing skipped reason")
         if not str(item.get("source_path") or "").strip():
             _issue(issues, item_path, "missing skipped source_path")
+
+
+def _validate_memory_view(data: dict[str, Any], artifact_type: str, path: str, issues: list[dict[str, str]]) -> None:
+    if data.get("source_artifact_type") != "global_memory_index":
+        _issue(issues, path, "source_artifact_type must be global_memory_index")
+    items = _dict_list(data.get("items"))
+    if data.get("item_count") != len(items):
+        _issue(issues, path, "item_count mismatch")
+    graph_quality_blockers = _string_list(data.get("graph_quality_blockers"))
+    if artifact_type == "graph_memory_publishable" and graph_quality_blockers and items:
+        _issue(issues, path, "graph publishable view cannot contain items while graph quality blockers exist")
+    coverage_summary = data.get("translation_coverage_summary")
+    if artifact_type == "graph_memory_publishable" and coverage_summary is not None:
+        if not isinstance(coverage_summary, dict):
+            _issue(issues, path, "translation_coverage_summary must be an object")
+        else:
+            if (
+                int(coverage_summary.get("non_ok_segment_count") or 0) > 0
+                and "translation_coverage_loss" not in graph_quality_blockers
+            ):
+                _issue(issues, path, "translation coverage loss must be a graph quality blocker")
+            if not isinstance(coverage_summary.get("memory_coverage_loss_reasons", {}), dict):
+                _issue(issues, path, "memory_coverage_loss_reasons must be an object")
+            if not isinstance(coverage_summary.get("source_files_with_translation_gaps", []), list):
+                _issue(issues, path, "source_files_with_translation_gaps must be a list")
+    for index, item in enumerate(items):
+        item_path = f"{path}#items[{index}]"
+        if not str(item.get("canonical_memory_id") or "").strip():
+            _issue(issues, item_path, "missing canonical_memory_id")
+        if artifact_type == "graph_memory_publishable":
+            if item.get("graph_ready") is not True:
+                _issue(issues, item_path, "graph publishable item must have graph_ready=true")
+            if item.get("graph_publishable") is not True:
+                _issue(issues, item_path, "graph publishable item must have graph_publishable=true")
+            if item.get("needs_review") is True:
+                _issue(issues, item_path, "graph publishable item cannot need review")
+            if int(item.get("source_count") or 0) < 2:
+                stability_levels = set(_string_list(item.get("stability_levels")))
+                if item.get("related_event_ids") or "event_scoped" in stability_levels:
+                    _issue(issues, item_path, "graph publishable item cannot be single-source event-scoped")
+        if artifact_type == "persona_memory_publishable":
+            if item.get("persona_ready") is not True:
+                _issue(issues, item_path, "persona publishable item must have persona_ready=true")
+            if item.get("needs_review") is True:
+                _issue(issues, item_path, "persona publishable item cannot need review")
+
+
+def _validate_graph_publishable_cross_artifacts(
+    index_dir: Path,
+    artifacts: dict[str, dict[str, Any]],
+    issues: list[dict[str, str]],
+) -> None:
+    memory_by_id = {
+        str(item.get("canonical_memory_id") or "").strip(): item
+        for item in _dict_list((artifacts.get("global_memory_index") or {}).get("memory_index"))
+        if str(item.get("canonical_memory_id") or "").strip()
+    }
+    for artifact_type in (
+        "graph_memory_publishable",
+        "persona_memory_candidates",
+        "persona_memory_publishable",
+    ):
+        _validate_memory_view_references(
+            index_dir, artifact_type, artifacts.get(artifact_type) or {}, memory_by_id, issues
+        )
+
+    graph_view = artifacts.get("graph_memory_publishable") or {}
+    items = _dict_list(graph_view.get("items"))
+    if not items:
+        return
+    graph_path = str(index_dir / REQUIRED_INDEX_ARTIFACTS["graph_memory_publishable"])
+    kg_triples = _dict_list((artifacts.get("kg_triples_preview") or {}).get("items"))
+    if not kg_triples:
+        _issue(issues, graph_path, "graph publishable view cannot contain items while kg triples are empty")
+    entities = _dict_list((artifacts.get("entity_index") or {}).get("entities"))
+    if not entities:
+        _issue(issues, graph_path, "graph publishable view cannot contain items while entity index is empty")
+
+
+def _validate_memory_view_references(
+    index_dir: Path,
+    artifact_type: str,
+    data: dict[str, Any],
+    memory_by_id: dict[str, dict[str, Any]],
+    issues: list[dict[str, str]],
+) -> None:
+    path = str(index_dir / REQUIRED_INDEX_ARTIFACTS[artifact_type])
+    for index, item in enumerate(_dict_list(data.get("items"))):
+        item_path = f"{path}#items[{index}]"
+        memory_id = str(item.get("canonical_memory_id") or "").strip()
+        source_memory = memory_by_id.get(memory_id)
+        if source_memory is None:
+            _issue(issues, item_path, "memory view item must exist in memory_index")
+            continue
+        if artifact_type == "graph_memory_publishable" and source_memory.get("graph_publishable") is not True:
+            _issue(issues, item_path, "graph publishable item must match memory_index graph_publishable=true")
+        if artifact_type == "persona_memory_publishable" and source_memory.get("persona_ready") is not True:
+            _issue(issues, item_path, "persona publishable item must match memory_index persona_ready=true")
 
 
 def _dict_list(value: Any) -> list[dict[str, Any]]:

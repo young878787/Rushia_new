@@ -1,11 +1,12 @@
-# 2026-07-06 Graph RAG / Persona Memory Current-State Audit
+# 2026-07-06 角色查詢記憶資料庫 / Persona Layer 定位 Audit
 
 ## 問題理解
 
-這次目標不是檢查 `data_memory/index` 有沒有「壞掉」，而是判斷它目前能不能安全地拿來做：
+這次目標不是檢查 `data_memory/index` 有沒有「壞掉」，而是重新對齊真正產品定位：
 
-1. Graph RAG 的知識圖譜檢索與關係推理
-2. 人格記憶（persona memory）的長期使用
+1. 主要目標：作為「角色查詢記憶資料庫」
+2. 次要目標：在此基礎上，額外設計人格層（persona layer）
+3. 架構判斷：人格應不應直接整合進 graph
 
 我把分析分成三層：
 
@@ -25,7 +26,32 @@
 - `reports/data_memory_audit/audit_full_report.json`
   - 產生時間：`2026-07-06T15:54:45`
 
-結論先講：目前是「contract 綠燈，但語義品質還不夠拿來直接當人格記憶底座」。
+結論先講：目前是「contract 綠燈，但比較適合做角色記憶候選庫，不適合直接把 graph 本體當人格底座」。
+
+## 定位結論
+
+如果你的目標是「角色查詢記憶資料庫」，目前最合理的定位不是：
+
+- `graph = persona`
+
+而是：
+
+- `memory database + graph retrieval + persona overlay`
+
+也就是：
+
+1. 記憶庫主體負責保存可查詢的角色事實、事件、偏好、關係、語句證據
+2. graph 負責 entity / relation / event 的檢索與關聯展開
+3. persona 不直接等於 graph，而是建立在 graph 與 memory evidence 之上的額外控制層
+
+我不建議把人格直接整合進 graph 本體，原因是：
+
+1. graph 比較適合表達「可引用、可查詢、可驗證」的記憶事實
+2. persona 還包含權重、語氣、禁忌、穩定度、情緒邊界、回應策略
+3. 這些人格控制訊號本質上不是單純的 node / edge 關係
+4. 若一開始把 persona 直接 graph 化，事件性內容、情緒片段、推測句很容易被誤升成角色設定
+
+因此這份報告後面的評估標準，會以「能不能成為角色查詢記憶庫的核心資料層」為主，再評估哪些部分可以安全升格成 persona layer。
 
 ## 當前資料輪廓
 
@@ -64,7 +90,7 @@
 - `merge_decisions.decision_type=indexed`：17 / 17
 - `multi_merged=0`
 
-這不是「已經形成長期人格記憶」，而是「仍在候選池階段」。
+這不是「已經形成長期人格記憶」，而是「已經有角色記憶候選池，但還沒有成熟的人格層」。
 
 ## 主要問題
 
@@ -123,7 +149,7 @@
 - `rushia_memory/wiki_context/builder.py:_canonical_entities()`
 - `rushia_memory/wiki_context/builder.py:_alias_map()`
 
-### 3. `graph_ready` 的門檻對人格記憶仍太寬，事件性內容可能被升成穩定記憶
+### 3. `graph_ready` 的門檻對角色資料庫還可以，但對人格層仍太寬
 
 目前 `graph_ready=True` 的 4 筆包含：
 
@@ -150,7 +176,7 @@
 
 結果就是：單一直播、帶 event context 的陳述，只要 confidence 高、沒被標 review，就可能進 `graph_ready`。
 
-這對一般 Graph RAG 或許還能容忍，但對「人格記憶」很危險，因為它會把單次情境表述誤當穩定 persona。
+這對一般角色查詢記憶庫或許還能容忍，但對「人格層」很危險，因為它會把單次情境表述誤當穩定 persona。
 
 真實 owner：
 
@@ -176,7 +202,7 @@ review 類型：
 
 1. raw memory artifacts 仍保留大量候選內容
 2. downstream 若直接吃 `memory_index.json`，很容易越過 review gate
-3. persona memory 還沒有「已核准可發布」的明確讀模型
+3. persona layer 還沒有「已核准可發布」的明確讀模型
 
 具體例子：
 
@@ -197,7 +223,7 @@ review 類型：
 - `rushia_memory/review.py:_is_persona_sensitive()`
 - `rushia_memory/indexing.py:_persona_gate()`
 
-### 5. 目前還沒有真正的「跨來源長期記憶」，只有單來源候選記憶
+### 5. 目前還沒有真正的「跨來源長期角色記憶」，只有單來源候選記憶
 
 所有 `memory_index` 項目都是：
 
@@ -205,9 +231,9 @@ review 類型：
 - `merge_decisions` 全部是 `indexed`
 - `multi_merged=0`
 
-這表示目前全域 index 已經「集中存放」，但還沒有發生足夠的跨場次 merge / corroboration。對 Graph RAG 來說可以先用；對 persona memory 來說仍太早。
+這表示目前全域 index 已經「集中存放」，但還沒有發生足夠的跨場次 merge / corroboration。對角色查詢資料庫來說可以先用；對 persona layer 來說仍太早。
 
-如果未來要把它當人格記憶，至少要能區分：
+如果未來要把它升成角色人格層，至少要能區分：
 
 1. transcript single-episode impression
 2. repeated cross-stream pattern
@@ -233,7 +259,7 @@ Python 這類大小寫敏感 parser 可以讀；但 PowerShell 這類大小寫�
 
 - `rushia_memory/wiki_context/builder.py:_alias_map()`
 
-### 7. `semantic_readiness` 目前偏向「有沒有產出」，不是「品質是否可發布」
+### 7. `semantic_readiness` 目前偏向「有沒有產出」，不是「是否已達角色資料庫 / persona layer 的發布品質」
 
 `rushia_memory/cli.py:_semantic_readiness()` 目前只檢查：
 
@@ -257,11 +283,99 @@ Python 這類大小寫敏感 parser 可以讀；但 PowerShell 這類大小寫�
 - 檔案都有
 - counts > 0
 - validator 也綠
-- 但 graph / persona quality 仍不足以安全發布
+- 但角色資料庫 / persona layer quality 仍不足以安全發布
+
+## 架構判斷：人格要不要整合進 Graph
+
+### 建議答案
+
+建議採用：
+
+- `角色查詢記憶資料庫` 作為主體
+- `人格層` 作為額外設計
+
+不建議採用：
+
+- `把人格直接整合進 graph 本體`
+
+### 為什麼不建議把人格直接整合進 graph
+
+1. graph 適合放可檢索記憶，不適合直接承擔人格控制
+2. 人格不只是 fact，還包含：
+   - 長期穩定偏好
+   - 回應風格
+   - 關係邊界
+   - 禁忌與敏感話題
+   - 不同證據來源的權重
+   - 衝突記憶時的優先級
+3. 這些比較像「推理 / 生成 policy」或「publish gate」，不是純資料邊
+4. 若直接 graph 化，之後很難分辨：
+   - 可被查詢的角色記憶
+   - 僅屬於單次直播的情緒片段
+   - 已人工核准的人格特徵
+   - 不該長期保留的高風險內容
+
+### 比較建議的分層
+
+#### A. 記憶資料庫層
+
+保存：
+
+- atomic notes
+- event items
+- memory items
+- provenance / evidence
+- review status
+
+這一層的重點是：
+
+- 可追溯
+- 可查詢
+- 可重建
+- 可人工審核
+
+#### B. Graph 檢索層
+
+保存：
+
+- entities
+- event nodes
+- typed relations
+- graph-ready memories
+
+這一層的重點是：
+
+- relation-aware retrieval
+- entity expansion
+- event traversal
+- query-time grounding
+
+#### C. Persona Layer
+
+保存：
+
+- approved stable traits
+- approved speaking tendencies
+- approved relationship boundaries
+- blocked / downgraded persona candidates
+- persona-specific weighting rules
+
+這一層的重點是：
+
+- 只吃核准後資料
+- 不直接等於所有 graph 記憶
+- 需要比 graph 更嚴格的 promotion gate
+
+### 這樣分層的好處
+
+1. 角色記憶查詢可以先落地，不必等 persona 設計完全成熟
+2. graph 可以專心把檢索品質做好，不會混進過多風格控制責任
+3. persona layer 可以慢慢迭代，不會污染基礎記憶庫
+4. 之後若要做不同人格版本，也可以共用同一套角色記憶資料庫
 
 ## 修正優先級建議
 
-### P0：先補 readiness gate，不要讓 false green 往下游流
+### P0：先補 readiness gate，不要讓 false green 往角色資料庫 / persona layer 下游流
 
 建議把以下指標加入 `semantic_readiness` 或新的 publish gate：
 
@@ -301,8 +415,10 @@ Python 這類大小寫敏感 parser 可以讀；但 PowerShell 這類大小寫�
 建議新增或導出兩層：
 
 - `graph_memory_publishable.json`
+  - 定位為角色查詢記憶資料庫可發布層
   - 至少要通過 ontology / entity-link / review quality gate
 - `persona_memory_publishable.json`
+  - 定位為人格層專用可發布層
   - 只包含人工核准或多來源 corroborated 的 persona memories
 
 ### P2：補 review 閉環
@@ -344,8 +460,15 @@ Python 這類大小寫敏感 parser 可以讀；但 PowerShell 這類大小寫�
 
 目前這批 `data_memory/index`：
 
-- 可以當「Graph RAG / persona memory 的候選資料池」
-- 不建議直接當「已發布的人格記憶底座」
+- 可以當「角色查詢記憶資料庫的候選資料池」
+- 可以當「Graph 檢索層的前身」
+- 不建議直接當「已發布的人格層」
+
+如果目標是你說的「角色查詢記憶資料庫，人格額外設計」，我建議的定位是：
+
+- `記憶庫主體`：用 `data_memory/index` 這條線繼續打磨
+- `人格層`：另外做 publish gate 與 approved view
+- `graph`：服務查詢與關聯推理，不直接等於 persona
 
 最主要不是因為檔案壞掉，而是因為：
 
@@ -359,8 +482,80 @@ Python 這類大小寫敏感 parser 可以讀；但 PowerShell 這類大小寫�
 
 1. 先補 readiness / publish gate
 2. 再補 relation ontology
-3. 再收緊 stable vs event-scoped promotion
-4. 最後再做 alias/entity 擴充與 review workflow 落地
+3. 再把角色記憶庫與 persona layer 的讀模型拆開
+4. 再收緊 stable vs event-scoped promotion
+5. 最後再做 alias/entity 擴充與 review workflow 落地
+
+## 已確認的實作方向
+
+以下方向已確認，可作為下一個 session 的預設：
+
+- `memory_index.json`
+  - 維持為主記憶庫
+  - 只做 additive 擴充，不破壞既有欄位語意
+- `graph_memory_publishable.json`
+  - 新增到 `data_memory/index/`
+  - 作為 Graph RAG / query engine 的發布視圖
+- `persona_memory_candidates.json`
+  - 新增到 `data_memory/index/`
+  - 作為 persona 候選保留層
+  - 保留、不刪除、不直接發布
+- `persona_memory_publishable.json`
+  - 先預留 contract
+  - 第一階段可以先產空集合，或先不真正輸出內容
+
+### 第一階段預設規則
+
+若下一個 session 不另外改規則，預設採用：
+
+1. 所有新 artifact 都先放在 `data_memory/index/`
+2. `memory_index.json` 不做破壞性調整
+3. `graph_memory_publishable.json` 預設只收：
+   - `graph_ready == true`
+   - `needs_review == false`
+4. `persona_memory_candidates.json` 預設收：
+   - `persona_sensitive` 類記憶
+   - 或雖不適合直接 persona publish、但值得保留的 `needs_review` 記憶
+5. `valence` / `salience` 先保留設計位，不列入這一輪實作強制範圍
+
+## 下一個 Session 建議實作切片
+
+下一輪最適合的實作切片是：
+
+1. 在 `rushia_memory/indexing.py` 補 publish/reserve artifact builder
+2. 在 `rushia_memory/validation.py` 補新 artifact 的結構驗證
+3. 在 `rushia_memory/cli.py` 或對應輸出層補 summary counts / artifact path
+4. 在 `tests/` 補：
+   - graph publish view 測試
+   - persona reserve view 測試
+   - 既有 `memory_index` 相容性測試
+5. 做一次 read-only rebuild，確認 `data_memory/index` 能穩定產出新視圖
+
+## 下一個 Session 需要特別注意的事
+
+- 不要把 `persona_memory_candidates` 做成 hard delete filter
+  - 這層的目的是保留，不是清掉
+- 不要讓 `graph_memory_publishable` 直接等於 `memory_index`
+  - 否則拆層會失效
+- 不要在第一階段同時引入 `valence`、`salience`、relation ontology 大改
+  - 會讓 scope 膨脹
+- 不要改舊 artifact path 或舊欄位名稱
+  - 先守住 additive contract
+
+## 實作前最後確認點
+
+目前沒有硬 blocker，可以直接開始實作。
+
+若下個 session 要再確認，優先只需要檢查：
+
+1. 新 artifact 名稱是否維持：
+   - `graph_memory_publishable.json`
+   - `persona_memory_candidates.json`
+   - `persona_memory_publishable.json`
+2. 第一階段是否仍維持「additive、不刪資料、不改舊欄位語意」
+3. 測試與 validator 是否一起更新
+
+若以上三點不變，下一輪可以直接進入實作，不需要再重開一輪架構討論。
 
 ## 這份報告的假設與邊界
 

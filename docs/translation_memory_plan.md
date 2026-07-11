@@ -7,11 +7,64 @@
 - 逐段繁體中文翻譯，保留日文原文
 - 雙語對照輸出到 `data_translated/`
 - 只先整理「潤羽露西亞」相關內容與特別事蹟
-- 建立穩定人物設定記憶
-- 建立每場直播過程摘要記憶
+- 建立角色查詢記憶資料庫
+- 建立每場直播過程摘要、事件記憶與可追溯記憶項
+- 人格層先拆成預留規劃，不作主輸出、不刪除候選資料
 - 後續可轉成 knowledge graph 的 entity / event / relation / evidence 結構
 
 本輪決策：`知識抽取` 和 `記憶整理` 可以合併成同一個「統一記憶處理與標記」階段，但 schema 內仍要保留最小 evidence/fact 層。這樣可以減少 pipeline 複雜度，同時保住之後做知識圖譜需要的可追溯來源。
+
+## 2026-07-06 方向更新
+
+目前方向正式修正為：
+
+- 主體：`角色查詢記憶資料庫`
+- 輔助：`Graph RAG 檢索層`
+- 預留：`Persona Layer`
+
+也就是：
+
+1. 主記憶庫先只負責保存「可查詢、可引用、可回指證據」的角色記憶
+2. graph 負責 entity / relation / event 的檢索與關聯展開
+3. persona 不直接併進 graph 本體，而是額外拆成後續 publish layer
+
+本輪規劃要求：
+
+- 先把 `persona_memory` 從主記憶庫設計上拆開
+- 但 persona 候選資料先保留，不刪除、不覆蓋
+- `memory_index` / `graph_memory_publishable` 先作為角色記憶庫主輸出
+- persona 相關內容先以 `needs_review`、`persona_sensitive`、`persona_gate` 類訊號保留
+- 後續若要發佈人格層，再從保留的候選資料另行導出 `persona_memory_publishable`
+
+### 已確認實作預設
+
+這一輪已確認可直接照以下預設實作：
+
+- 新 artifact 位置：
+  - 一律先放在 `data_memory/index/`
+- `memory_index.json` 策略：
+  - 採 additive 擴充
+  - 不破壞既有欄位語意
+  - 不把舊欄位重新命名成新 contract
+- `graph_memory_publishable.json` gate：
+  - 第一版先採保守規則
+  - 預設只收 `graph_ready=true` 且 `needs_review=false` 的記憶
+- `persona_memory_candidates.json` 收錄規則：
+  - 至少收 `persona_sensitive` 項
+  - 並可一併保留 `persona_ready=false` 但仍具角色查詢價值的候選資料
+- `persona_memory_publishable.json`：
+  - 先預留 contract
+  - 第一版可先不產出，或產出空集合 artifact
+- `valence` / `salience`：
+  - 先保留設計方向
+  - 這一輪不強制落 code，不阻塞主記憶庫與 graph publish view 實作
+
+這個方向的核心原則是：
+
+- `graph != persona`
+- `memory database + graph retrieval + persona overlay`
+
+也因此，後續的完整性檢查不能只看「有沒有 graph」，還要看主記憶庫是否完整、可追溯、可查詢，且 persona 是否已經被安全拆層。
 
 ## 影響範圍
 
@@ -911,6 +964,66 @@ rushia_memory/wiki_context/
 - `source_type`
   - 說明知識是來自 transcript、wiki 或 mixed
   - 不是拿來替代 `provenance_refs`
+- `memory_index`
+  - 角色查詢記憶資料庫的主索引
+  - 允許保留高風險/待審核記憶，但必須帶 gate 與 review 訊號
+- `graph_memory_publishable`
+  - 給 Graph RAG / query engine 使用的發布視圖
+  - 不等於全部 `memory_index`
+- `persona_memory_candidates`
+  - 由 `memory_index` 中 persona-sensitive 或待升格項目組成
+  - 先保留，不刪除，不直接拿去當 persona
+- `persona_memory_publishable`
+  - 只包含人工核准或多來源 corroborated 的 persona 資料
+  - 屬於額外層，不應直接等於 graph 本體
+
+### 角色查詢記憶庫關鍵維度
+
+若目標是角色查詢，而不是單純存摘要，主記憶庫至少應保留以下維度：
+
+- `事情 / 事件`
+  - 發生了什麼
+  - 對應 `event_items`、`event_type`、`related_event_ids`
+- `對象 / 實體`
+  - 跟誰有關
+  - 對應 `subject`、`related_entities`、`participant_entity_ids`
+- `好壞 / 態度`
+  - 對某人、某事、某物是正向、負向、中性還是混合
+  - 建議規劃 `valence` 或等價欄位，至少支援 `positive | negative | neutral | mixed`
+- `情緒 / 狀態`
+  - 焦慮、開心、緊張、不適、感謝等
+  - 不應全部折成泛用 relation
+- `重要性 / 關鍵程度`
+  - 哪些是可忽略片段，哪些是值得跨場保存的 key memory
+  - 建議規劃 `salience` 或等價欄位
+- `時間範圍`
+  - `stable`、`event_scoped`、`session_scoped`
+  - 決定能不能跨場引用
+- `敏感性`
+  - 是否屬於 persona-sensitive、健康、心理、猜測、關係邊界
+  - 這些可以保留在主記憶庫，但不能直接升格為 persona
+- `證據與可信度`
+  - `evidence_refs`
+  - `support_level`
+  - `confidence_score`
+  - `needs_review`
+
+如果缺少這些維度，最後就會只剩「有摘要的記憶 JSON」，而不是可查詢的角色記憶資料庫。
+
+### Persona 拆分原則
+
+本輪建議不要刪掉 persona 相關資料，而是改成：
+
+1. `memory_items` 與 `memory_index` 照常保留所有可用角色記憶
+2. persona-sensitive 項目只做標記與分流，不從主記憶庫硬刪
+3. `graph_memory_publishable` 只吃通過 graph/query gate 的資料
+4. `persona_memory_publishable` 只吃通過 persona gate 的資料
+
+這樣可以同時保住：
+
+- 記憶可回溯性
+- Graph RAG 查詢完整性
+- 後續 persona 設計空間
 
 ## 知識圖譜準備
 
@@ -1025,12 +1138,18 @@ rushia_memory/wiki_context/
    - 保留 wiki / transcript 對照
    - 驗證：衝突項會進 `conflict_queue` 而不是默默覆蓋
 
-10. 建立 human review log
+10. 建立 graph publish view 與 persona reserve view
+   - 由 `memory_index` 導出 `graph_memory_publishable`
+   - 另行保留 `persona_memory_candidates`
+   - `memory_index` 只做 additive 擴充，不破壞既有欄位語意
+   - 驗證：persona-sensitive 記憶會被分流，但不會從主記憶庫消失
+
+11. 建立 human review log
    - 人工裁決 review queue
    - 產出 review highlights 供人工快速閱讀
    - 驗證：每筆人工決策都有 review log 與時間戳，且可在 highlights 中快速定位重點 conflict
 
-11. 建立全域索引與 KG preview
+12. 建立全域索引與 KG preview
    - 產生 index、merge decisions、kg preview
    - 驗證：graph-ready item 可回指原始 evidence
 
@@ -1055,6 +1174,30 @@ rushia_memory/wiki_context/
 - wiki 衝突必須保留對照 claim，不可直接覆蓋掉其中一方
 - `review_queue` 的裁決結果必須寫入 `human_review_log`
 - `stable_profile` 不得被單一低信心事件覆蓋
+
+Graph RAG 記憶庫完整建立條件：
+
+- artifact 完整
+  - `bilingual`
+  - `stream_summary`
+  - `memory`
+  - `memory_index`
+  - `kg_triples_preview`
+  - `review_queue`
+  - `human_review_log`
+- link 完整
+  - `atomic_note -> event -> memory -> index` 可追蹤
+  - graph-ready memory 可回指 evidence
+  - entity / relation / event 不是各自孤立 JSON
+- query 完整
+  - 能查「發生什麼事」
+  - 能查「對誰、對什麼有什麼態度」
+  - 能查「哪些是重要事件」
+  - 能查「哪些內容仍待審核」
+- persona 拆分完整
+  - persona-sensitive 記憶已被標記與分流
+  - persona 候選資料保留、不刪除
+  - persona 發布層不直接等於 graph 發布層
 
 人工抽查：
 

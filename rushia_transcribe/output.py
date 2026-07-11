@@ -36,14 +36,16 @@ def build_final_output_data(segments: list[Segment], final: bool = False) -> dic
     for seg in segments:
         start_seconds = float(seg["start_seconds"])
         end_seconds = float(seg["end_seconds"])
-        out_segments.append({
-            "timestamp": {
-                "start": format_timestamp(start_seconds),
-                "end": format_timestamp(end_seconds),
-            },
-            "text": seg.get("text", ""),
-            "punctuation_failed": seg.get("punctuation_failed", False),
-        })
+        out_segments.append(
+            {
+                "timestamp": {
+                    "start": format_timestamp(start_seconds),
+                    "end": format_timestamp(end_seconds),
+                },
+                "text": seg.get("text", ""),
+                "punctuation_failed": seg.get("punctuation_failed", False),
+            }
+        )
 
     return {"segments": out_segments}
 
@@ -169,12 +171,14 @@ def rebuild_final_json_from_chunk_log(chunk_log_path: Path, output_path: Path) -
     )
     segments: list[Segment] = []
     for record in records:
-        segments.append({
-            "start_seconds": float(record["start_seconds"]),
-            "end_seconds": float(record["end_seconds"]),
-            "text": record.get("text", ""),
-            "punctuation_failed": record.get("punctuation_failed", False),
-        })
+        segments.append(
+            {
+                "start_seconds": float(record["start_seconds"]),
+                "end_seconds": float(record["end_seconds"]),
+                "text": record.get("text", ""),
+                "punctuation_failed": record.get("punctuation_failed", False),
+            }
+        )
 
     write_json_data(output_path, build_final_output_data(segments))
 
@@ -194,7 +198,9 @@ def make_transcription_segment(chunk: Segment, text: str, punctuation_failed: bo
     }
 
 
-def make_write_item(idx: int, chunk: Segment, text: str, failed: bool, punctuation_failed: bool = False) -> WriteQueueItem:
+def make_write_item(
+    idx: int, chunk: Segment, text: str, failed: bool, punctuation_failed: bool = False
+) -> WriteQueueItem:
     """建立 writer queue item，集中維護內部欄位形狀。"""
     return {
         "idx": idx,

@@ -55,14 +55,8 @@ def verify_completeness(
 
     # 末段未接近總長度：只有當 [末段結束, 總長度] 內有 VAD 語音時才報警告
     last_end = chunks[-1]["end"]
-    if (
-        abs(last_end - total_duration) > boundary_tolerance
-        and _has_vad_speech(last_end, total_duration, vad_segments)
-    ):
-        warnings.append(
-            f"末段結束時間為 {last_end:.3f} 秒，"
-            f"未接近總長度 {total_duration:.3f} 秒"
-        )
+    if abs(last_end - total_duration) > boundary_tolerance and _has_vad_speech(last_end, total_duration, vad_segments):
+        warnings.append(f"末段結束時間為 {last_end:.3f} 秒，未接近總長度 {total_duration:.3f} 秒")
 
     for i in range(total_segments - 1):
         gap_start = chunks[i]["end"]

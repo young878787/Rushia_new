@@ -29,9 +29,7 @@ def build_stream_summary_artifact(
 ) -> dict[str, Any]:
     source_stem = _source_stem(bilingual_artifact)
     selected_segments = [segment for segment in bilingual_artifact.get("segments", []) if isinstance(segment, dict)]
-    translated_segments = [
-        segment for segment in selected_segments if segment.get("translation_status") == "ok"
-    ]
+    translated_segments = [segment for segment in selected_segments if segment.get("translation_status") == "ok"]
     summary_payload = summary_payload or {}
     event_candidates = summary_payload.get("event_candidates") or []
     event_candidate_ids = [
@@ -107,7 +105,9 @@ def build_stream_memory_artifact(
         "atomic_notes": atomic_notes,
         "event_items": event_items,
         "memory_items": memory_items,
-        "needs_review": bool(dry_run or any(item.get("needs_review") for item in atomic_notes + event_items + memory_items)),
+        "needs_review": bool(
+            dry_run or any(item.get("needs_review") for item in atomic_notes + event_items + memory_items)
+        ),
         "review_status": "pending",
         **review_metadata,
     }

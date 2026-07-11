@@ -105,45 +105,43 @@ def collect_retry_targets(report: dict[str, Any]) -> list[dict[str, Any]]:
     """從 batch_report.json 收集可重試的 ASR failed chunks。"""
     targets: list[dict[str, Any]] = []
     for audio_record in report.get("audio_files", []):
-        chunk_log_path_text = str(
-            audio_record.get("chunk_log_path")
-            or audio_record.get("partial_path")
-            or ""
-        )
+        chunk_log_path_text = str(audio_record.get("chunk_log_path") or audio_record.get("partial_path") or "")
         chunk_log_path = Path(chunk_log_path_text) if chunk_log_path_text else None
         output_path = Path(str(audio_record.get("output_path", "")))
-        issues = (
-            audio_record
-            .get("errors", {})
-            .get("asr_failed_chunks", [])
-        )
+        issues = audio_record.get("errors", {}).get("asr_failed_chunks", [])
         for issue in issues:
             preserved_chunk_file = issue.get("preserved_chunk_file")
             if not preserved_chunk_file:
-                targets.append({
-                    "status": "skipped",
-                    "reason": "missing_preserved_chunk_file",
-                    "audio_path": audio_record.get("audio_path"),
-                    "chunk_index": issue.get("chunk_index"),
-                })
+                targets.append(
+                    {
+                        "status": "skipped",
+                        "reason": "missing_preserved_chunk_file",
+                        "audio_path": audio_record.get("audio_path"),
+                        "chunk_index": issue.get("chunk_index"),
+                    }
+                )
                 continue
             if chunk_log_path is None:
-                targets.append({
-                    "status": "skipped",
-                    "reason": "missing_chunk_log_path",
-                    "audio_path": audio_record.get("audio_path"),
-                    "chunk_index": issue.get("chunk_index"),
-                })
+                targets.append(
+                    {
+                        "status": "skipped",
+                        "reason": "missing_chunk_log_path",
+                        "audio_path": audio_record.get("audio_path"),
+                        "chunk_index": issue.get("chunk_index"),
+                    }
+                )
                 continue
 
-            targets.append({
-                "status": "pending",
-                "audio_path": audio_record.get("audio_path"),
-                "chunk_log_path": str(chunk_log_path),
-                "output_path": str(output_path),
-                "issue": issue,
-                "chunk_file": str(preserved_chunk_file),
-            })
+            targets.append(
+                {
+                    "status": "pending",
+                    "audio_path": audio_record.get("audio_path"),
+                    "chunk_log_path": str(chunk_log_path),
+                    "output_path": str(output_path),
+                    "issue": issue,
+                    "chunk_file": str(preserved_chunk_file),
+                }
+            )
     return targets
 
 
@@ -164,12 +162,8 @@ async def retry_failed_chunks_async(
     retry_report_path = retry_dir / "retry_report.json"
     retry_dir.mkdir(parents=True, exist_ok=True)
 
-    retry_records: list[dict[str, Any]] = [
-        target for target in targets if target.get("status") == "skipped"
-    ]
-    pending_targets = [
-        target for target in targets if target.get("status") == "pending"
-    ]
+    retry_records: list[dict[str, Any]] = [target for target in targets if target.get("status") == "skipped"]
+    pending_targets = [target for target in targets if target.get("status") == "pending"]
     patched_outputs: set[tuple[str, str]] = set()
     source_run_id = report.get("run_id")
 
@@ -283,10 +277,7 @@ async def retry_failed_chunks_async(
         timeout=timeout_obj,
         connector=connector,
     ) as session:
-        tasks = [
-            asyncio.create_task(_retry_one(session, target))
-            for target in pending_targets
-        ]
+        tasks = [asyncio.create_task(_retry_one(session, target)) for target in pending_targets]
         with tqdm(
             total=len(targets),
             initial=len(retry_records),

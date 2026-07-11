@@ -22,9 +22,7 @@ from .run_log import BatchRunLog, make_run_id
 
 def parse_args() -> argparse.Namespace:
     """解析命令列參數。"""
-    parser = argparse.ArgumentParser(
-        description="日文雜談音檔批次轉譯 Pipeline"
-    )
+    parser = argparse.ArgumentParser(description="日文雜談音檔批次轉譯 Pipeline")
     parser.add_argument(
         "--audio",
         type=str,
@@ -152,13 +150,10 @@ async def main_async() -> None:
     from .punctuation.client import load_env, create_punctuation_client
 
     if args.punctuation_model == PUNCTUATION_MODEL:
-        args.punctuation_model = (
-            os.getenv("PUNCTUATION_MODEL")
-            or (
-                os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")
-                if args.punctuation_provider == "opencode"
-                else os.getenv("GEMINI_PUNCTUATION_MODEL", GOOGLE_PUNCTUATION_MODEL)
-            )
+        args.punctuation_model = os.getenv("PUNCTUATION_MODEL") or (
+            os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")
+            if args.punctuation_provider == "opencode"
+            else os.getenv("GEMINI_PUNCTUATION_MODEL", GOOGLE_PUNCTUATION_MODEL)
         )
 
     load_env(args.punctuation_provider)
@@ -170,25 +165,16 @@ async def main_async() -> None:
     )
     asr_system_prompt = build_asr_system_prompt(asr_vocab_terms)
     if asr_vocab_terms:
-        print(
-            f"📚 ASR 詞彙提示已載入 {len(asr_vocab_terms)} 筆："
-            f"{args.asr_vocab_path}"
-        )
+        print(f"📚 ASR 詞彙提示已載入 {len(asr_vocab_terms)} 筆：{args.asr_vocab_path}")
     else:
         print("📚 ASR 詞彙提示未載入，使用預設 prompt")
 
     punctuation_client = create_punctuation_client(args.punctuation_provider)
-    print(
-        f"🤖 標點 provider 已建立：{args.punctuation_provider}"
-        f"（模型：{args.punctuation_model}）"
-    )
+    print(f"🤖 標點 provider 已建立：{args.punctuation_provider}（模型：{args.punctuation_model}）")
 
     print(f"🔌 檢查 vLLM 伺服器：{args.base_url}")
     if not check_vllm_server(args.base_url):
-        print(
-            f"⚠️ 警告：vLLM 伺服器 {args.base_url} 似乎未就緒，"
-            f"將繼續嘗試處理"
-        )
+        print(f"⚠️ 警告：vLLM 伺服器 {args.base_url} 似乎未就緒，將繼續嘗試處理")
     else:
         print("✅ vLLM 伺服器就緒")
 

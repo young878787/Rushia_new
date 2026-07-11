@@ -85,8 +85,25 @@ class RushiaMemoryCliTests(unittest.TestCase):
             self.assertTrue(report["preflight_ready"])
             self.assertFalse(report["ready_for_downstream"])
             self.assertFalse(report["retry_recommended"])
+            self.assertEqual(report["index_summary"]["graph_publishable_count"], 0)
+            self.assertEqual(report["index_summary"]["persona_candidate_count"], 0)
+            self.assertEqual(report["index_summary"]["persona_publishable_count"], 0)
+            self.assertEqual(report["index_summary"]["translation_status_counts"], {"skipped": 1})
+            self.assertEqual(report["index_summary"]["non_ok_segment_count"], 1)
+            self.assertEqual(report["index_summary"]["memory_coverage_loss_reasons"], {"skipped": 1})
+            self.assertEqual(report["index_summary"]["related_to_ratio"], 0.0)
+            self.assertEqual(report["index_summary"]["object_entity_link_ratio"], 0.0)
+            self.assertIn("graph_memory_publishable", report["index_artifact_paths"])
+            self.assertIn("persona_memory_candidates", report["index_artifact_paths"])
+            self.assertIn("persona_memory_publishable", report["index_artifact_paths"])
             self.assertFalse(report["semantic_readiness"]["graph_rag_ready"])
             self.assertIn("dry_run", report["semantic_readiness"]["graph_rag_blockers"])
+            self.assertIn("translation_coverage_loss", report["semantic_readiness"]["graph_rag_blockers"])
+            graph_view = json.loads(
+                Path(report["index_artifact_paths"]["graph_memory_publishable"]).read_text(encoding="utf-8")
+            )
+            self.assertEqual(graph_view["graph_quality_blockers"], ["translation_coverage_loss", "empty_kg_triples"])
+            self.assertEqual(graph_view["translation_coverage_summary"]["non_ok_segment_count"], 1)
 
     def test_run_subcommand_executes_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -204,6 +221,9 @@ class RushiaMemoryCliTests(unittest.TestCase):
                 ("entity_index", "entity_index.json", "entities"),
                 ("event_index", "event_index.json", "event_index"),
                 ("global_memory_index", "memory_index.json", "memory_index"),
+                ("graph_memory_publishable", "graph_memory_publishable.json", "items"),
+                ("persona_memory_candidates", "persona_memory_candidates.json", "items"),
+                ("persona_memory_publishable", "persona_memory_publishable.json", "items"),
                 ("kg_triples_preview", "kg_triples_preview.json", "items"),
                 ("merge_decisions", "merge_decisions.json", "decisions"),
                 ("conflict_queue", "conflict_queue.json", "items"),
@@ -212,6 +232,13 @@ class RushiaMemoryCliTests(unittest.TestCase):
                 ("wiki_context_pack", "wiki_context_pack.json", "glossary"),
             ]:
                 payload = {"schema_version": 1, "artifact_type": artifact_type, key: []}
+                if artifact_type in {
+                    "graph_memory_publishable",
+                    "persona_memory_candidates",
+                    "persona_memory_publishable",
+                }:
+                    payload["source_artifact_type"] = "global_memory_index"
+                    payload["item_count"] = 0
                 if artifact_type == "kg_triples_preview":
                     payload["skipped_atomic_notes"] = {
                         "count": 0,
@@ -223,27 +250,36 @@ class RushiaMemoryCliTests(unittest.TestCase):
 
             log_run_dir = root / "logs" / "translation_memory" / "test-run"
             log_run_dir.mkdir(parents=True)
-            write_json(log_run_dir / "translation_memory_sample_report.json", {
-                "schema_version": 1,
-                "artifact_type": "translation_memory_sample_report",
-                "overall_status": "dry_run_ready",
-                "dry_run": True,
-                "preflight_ready": True,
-                "ready_for_downstream": False,
-                "retry_recommended": False,
-                "retry_candidates_path": str(log_run_dir / "retry_candidates.json"),
-            })
-            write_json(log_run_dir / "retry_candidates.json", {
-                "schema_version": 1,
-                "artifact_type": "translation_memory_retry_candidates",
-                "retry_candidate_count": 0,
-                "items": [],
-            })
-            write_json(log_run_dir / "review_highlights.json", {
-                "schema_version": 1,
-                "artifact_type": "review_highlights",
-                "items": [],
-            })
+            write_json(
+                log_run_dir / "translation_memory_sample_report.json",
+                {
+                    "schema_version": 1,
+                    "artifact_type": "translation_memory_sample_report",
+                    "overall_status": "dry_run_ready",
+                    "dry_run": True,
+                    "preflight_ready": True,
+                    "ready_for_downstream": False,
+                    "retry_recommended": False,
+                    "retry_candidates_path": str(log_run_dir / "retry_candidates.json"),
+                },
+            )
+            write_json(
+                log_run_dir / "retry_candidates.json",
+                {
+                    "schema_version": 1,
+                    "artifact_type": "translation_memory_retry_candidates",
+                    "retry_candidate_count": 0,
+                    "items": [],
+                },
+            )
+            write_json(
+                log_run_dir / "review_highlights.json",
+                {
+                    "schema_version": 1,
+                    "artifact_type": "review_highlights",
+                    "items": [],
+                },
+            )
 
             stdout = io.StringIO()
             with redirect_stdout(stdout):
@@ -361,11 +397,15 @@ class RushiaMemoryCliTests(unittest.TestCase):
 
             report = json.loads((run_dir / "translation_memory_sample_report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["index_summary"]["llm_diagnostic_count"], 1)
+            self.assertEqual(report["index_summary"]["translation_status_counts"], {"failed": 1})
+            self.assertEqual(report["index_summary"]["non_ok_segment_count"], 1)
+            self.assertEqual(report["index_summary"]["memory_coverage_loss_reasons"], {"failed": 1})
             self.assertFalse(report["ready_for_downstream"])
             self.assertTrue(report["retry_recommended"])
             self.assertFalse(report["semantic_readiness"]["graph_rag_ready"])
             self.assertIn("retry_recommended", report["semantic_readiness"]["graph_rag_blockers"])
             self.assertIn("empty_memory_index", report["semantic_readiness"]["graph_rag_blockers"])
+            self.assertIn("translation_coverage_loss", report["semantic_readiness"]["graph_rag_blockers"])
             self.assertEqual(report["outputs"][0]["llm_diagnostic_count"], 1)
             self.assertFalse(report["outputs"][0]["ready_for_downstream"])
             self.assertTrue(report["outputs"][0]["retry_recommended"])

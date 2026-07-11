@@ -17,6 +17,7 @@
   - reports/data_cleaning_report.md
   - reports/cleaning_summary.json
 """
+
 from __future__ import annotations
 
 import csv
@@ -37,9 +38,7 @@ EXTENDED_VOCAB_PATH = Path("rushia_wiki/rushia_ja_zh_vocab_extended.json")
 NAME_THANKS_RE = re.compile(
     r"[\u3040-\u30ff\u4e00-\u9fffA-Za-z0-9]{1,12}(ちゃん|君|さん)\s*[、,\s]*(?:ありがと[うぅ]?|有難う)"
 )
-SUPERCHAT_RE = re.compile(
-    r"(赤|青|虹|白|ピンク|橙|黄|緑)?\s*(?:スパ|スパチャ|super\s?chat|にじスパ|虹スパ)"
-)
+SUPERCHAT_RE = re.compile(r"(赤|青|虹|白|ピンク|橙|黄|緑)?\s*(?:スパ|スパチャ|super\s?chat|にじスパ|虹スパ)")
 PLACEHOLDER_RE = re.compile(r"^\s*(none|null|未提供|unknown)?\s*$", re.IGNORECASE)
 
 # 日文標準化 regex
@@ -71,13 +70,38 @@ def normalize_japanese_text(text: str) -> tuple[str, dict[str, int]]:
     if n:
         stats["whitespace_collapsed"] += n
     # 全形數字
-    s, n = FULLWIDTH_DIGIT_RE.subn(lambda m: str(int(m.group(0).translate(str.maketrans("\uFF10\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19", "0123456789")))), s)
+    s, n = FULLWIDTH_DIGIT_RE.subn(
+        lambda m: str(
+            int(
+                m.group(0).translate(
+                    str.maketrans("\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19", "0123456789")
+                )
+            )
+        ),
+        s,
+    )
     stats["fw_digits"] = n
     # 全形大寫英文
-    s, n = FULLWIDTH_UPPER_RE.subn(lambda m: m.group(0).translate(str.maketrans("\uFF21\uFF22\uFF23\uFF24\uFF25\uFF26\uFF27\uFF28\uFF29\uFF2A\uFF2B\uFF2C\uFF2D\uFF2E\uFF2F\uFF30\uFF31\uFF32\uFF33\uFF34\uFF35\uFF36\uFF37\uFF38\uFF39\uFF3A", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")), s)
+    s, n = FULLWIDTH_UPPER_RE.subn(
+        lambda m: m.group(0).translate(
+            str.maketrans(
+                "\uff21\uff22\uff23\uff24\uff25\uff26\uff27\uff28\uff29\uff2a\uff2b\uff2c\uff2d\uff2e\uff2f\uff30\uff31\uff32\uff33\uff34\uff35\uff36\uff37\uff38\uff39\uff3a",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            )
+        ),
+        s,
+    )
     stats["fw_letters"] += n
     # 全形小寫英文
-    s, n = FULLWIDTH_LOWER_RE.subn(lambda m: m.group(0).translate(str.maketrans("\uFF41\uFF42\uFF43\uFF44\uFF45\uFF46\uFF47\uFF48\uFF49\uFF4A\uFF4B\uFF4C\uFF4D\uFF4E\uFF4F\uFF50\uFF51\uFF52\uFF53\uFF54\uFF55\uFF56\uFF57\uFF58\uFF59\uFF5A", "abcdefghijklmnopqrstuvwxyz")), s)
+    s, n = FULLWIDTH_LOWER_RE.subn(
+        lambda m: m.group(0).translate(
+            str.maketrans(
+                "\uff41\uff42\uff43\uff44\uff45\uff46\uff47\uff48\uff49\uff4a\uff4b\uff4c\uff4d\uff4e\uff4f\uff50\uff51\uff52\uff53\uff54\uff55\uff56\uff57\uff58\uff59\uff5a",
+                "abcdefghijklmnopqrstuvwxyz",
+            )
+        ),
+        s,
+    )
     stats["fw_letters"] += n
     # 連續句末標點
     s, n = REPEATED_PUNCT_RE.subn(lambda m: m.group(1) * 2, s)
@@ -104,41 +128,45 @@ def load_all_rules() -> list[dict[str, Any]]:
         right_ja = re.sub(r"[（(][^）)]*[）)]\s*$", "", right_ja).strip()
         if not wrong_ja or not right_ja or wrong_ja == right_ja:
             continue
-        rules.append({
-            "rule_id": f"R{len(rules)+1:03d}",
-            "type": "asr_error",
-            "wrong_ja": wrong_ja,
-            "right_ja": right_ja,
-            "zh_explanation": zh,
-            "risk_level": "low",
-            "auto_apply": True,
-            "reason": "詞彙表明確登錄為 ASR 誤辨模式;以正確日文形態替換。",
-        })
+        rules.append(
+            {
+                "rule_id": f"R{len(rules) + 1:03d}",
+                "type": "asr_error",
+                "wrong_ja": wrong_ja,
+                "right_ja": right_ja,
+                "zh_explanation": zh,
+                "risk_level": "low",
+                "auto_apply": True,
+                "reason": "詞彙表明確登錄為 ASR 誤辨模式;以正確日文形態替換。",
+            }
+        )
     # 2. 擴展規則 (使用 JSON 中的 rule_id 直接命名)
     ext = json.loads(EXTENDED_VOCAB_PATH.read_text(encoding="utf-8"))
     for r in ext["rules"]:
         if not r.get("auto_apply", False):
             continue
         # 直接使用 JSON 中的 rule_id,但確保不與已存在的 ID 衝突
-        requested_id = r.get("rule_id", f"R{len(rules)+1:03d}")
+        requested_id = r.get("rule_id", f"R{len(rules) + 1:03d}")
         existing_ids = {x["rule_id"] for x in rules}
-        rule_id = requested_id if requested_id not in existing_ids else f"R{len(rules)+1:03d}"
-        rules.append({
-            "rule_id": rule_id,
-            "type": r["type"],
-            "wrong_ja": r.get("wrong_ja", "") or "",
-            "right_ja": r.get("right_ja", "") or "",
-            "regex_pattern": r.get("regex_pattern"),
-            "replacement": r.get("replacement"),
-            "use_regex": r.get("use_regex", False),
-            "detection": r.get("detection"),
-            "condition": r.get("condition"),
-            "action": r.get("action"),
-            "zh_explanation": r["zh_explanation"],
-            "risk_level": r["risk_level"],
-            "auto_apply": True,
-            "reason": r["reason"],
-        })
+        rule_id = requested_id if requested_id not in existing_ids else f"R{len(rules) + 1:03d}"
+        rules.append(
+            {
+                "rule_id": rule_id,
+                "type": r["type"],
+                "wrong_ja": r.get("wrong_ja", "") or "",
+                "right_ja": r.get("right_ja", "") or "",
+                "regex_pattern": r.get("regex_pattern"),
+                "replacement": r.get("replacement"),
+                "use_regex": r.get("use_regex", False),
+                "detection": r.get("detection"),
+                "condition": r.get("condition"),
+                "action": r.get("action"),
+                "zh_explanation": r["zh_explanation"],
+                "risk_level": r["risk_level"],
+                "auto_apply": True,
+                "reason": r["reason"],
+            }
+        )
     # 3. 套用 overrides (依 rule_id)
     overrides = {o["rule_id"]: o for o in ext.get("overrides", [])}
     for r in rules:
@@ -327,7 +355,9 @@ def detect_status_and_clean(
     elif applied_rules:
         status = "normalized"
         skip_for_downstream = False
-        translation_priority = "high" if any(r["type"] == "asr_error" for r in rules if r["rule_id"] in applied_rules) else "normal"
+        translation_priority = (
+            "high" if any(r["type"] == "asr_error" for r in rules if r["rule_id"] in applied_rules) else "normal"
+        )
     elif punct_failed:
         status = "need_review"
         issues.append("punctuation_retry_needed")
@@ -396,8 +426,11 @@ def process_file(
         start_seconds = _parse_timestamp_to_seconds(ts.get("start", ""))
         end_seconds = _parse_timestamp_to_seconds(ts.get("end", ""))
         result = detect_status_and_clean(
-            text, rules, punct_failed,
-            start_seconds=start_seconds, end_seconds=end_seconds,
+            text,
+            rules,
+            punct_failed,
+            start_seconds=start_seconds,
+            end_seconds=end_seconds,
         )
         # SRT timestamp 重疊偵測 (只標記不變動)
         if prev_end_seconds > 0 and start_seconds < prev_end_seconds - 0.1:
@@ -509,13 +542,15 @@ def build_queues(all_files_stats: list[dict[str, Any]]) -> tuple[list[dict[str, 
                 else:
                     skip_reason = "downstream_skip"
                     action = "下游翻譯任務跳過"
-                skip_rows.append({
-                    **base,
-                    "status": status,
-                    "skip_reason": skip_reason,
-                    "translation_priority": cleaning.get("translation_priority", "skip"),
-                    "recommended_action": action,
-                })
+                skip_rows.append(
+                    {
+                        **base,
+                        "status": status,
+                        "skip_reason": skip_reason,
+                        "translation_priority": cleaning.get("translation_priority", "skip"),
+                        "recommended_action": action,
+                    }
+                )
             else:
                 # 進 review queue
                 if status == "missing":
@@ -527,13 +562,15 @@ def build_queues(all_files_stats: list[dict[str, Any]]) -> tuple[list[dict[str, 
                 else:  # normalized
                     options = ["保留 normalized 結果", "若替換錯誤可手動復原"]
                     action = "保留 normalized 結果"
-                review_rows.append({
-                    **base,
-                    "status": status,
-                    "suggested_options": " | ".join(options),
-                    "recommended_action": action,
-                    "blocking_rule_id": applied[0] if applied else "",
-                })
+                review_rows.append(
+                    {
+                        **base,
+                        "status": status,
+                        "suggested_options": " | ".join(options),
+                        "recommended_action": action,
+                        "blocking_rule_id": applied[0] if applied else "",
+                    }
+                )
     return review_rows, skip_rows
 
 
@@ -665,7 +702,9 @@ def render_report(
 ) -> str:
     md: list[str] = []
     md.append(f"# Data Cleaning Report — rushia_transcripts (雜談 {len(file_stats)} 檔, v3)\n")
-    md.append("> v3 對應 `docs/audit_summary.md` 的 4 大必修補動作: R015 (講者名 14 變體)、R016 (tag-list 跳過)、R017 (ASR 噪音過濾)、R018 (ACR→ASMR);並修正 R008 方向 (飼料さん → 殭屍さん) 與 R009 exclusion。\n")
+    md.append(
+        "> v3 對應 `docs/audit_summary.md` 的 4 大必修補動作: R015 (講者名 14 變體)、R016 (tag-list 跳過)、R017 (ASR 噪音過濾)、R018 (ACR→ASMR);並修正 R008 方向 (飼料さん → 殭屍さん) 與 R009 exclusion。\n"
+    )
     md.append("## 0. Scope\n")
     md.append(f"- 來源: `data/雜談/` {len(file_stats)} 個音檔轉錄 JSON")
     md.append("- 清洗策略:")
@@ -692,16 +731,24 @@ def render_report(
     md.append(f"| segments flagged for review | 0 | {totals['review_segments']} | normalized + missing + need_review |")
     md.append(f"| segments marked skip_for_downstream | 0 | {totals['skip_segments']} | 念觀眾名子等下游跳過 |")
     md.append(f"| dropped segments | 0 | 0 | 無刪除 |")
-    md.append(f"| auto-apply rule hit total | – | {totals['rule_hits']} | {len(rules)} 條規則總命中 (含 v3 新增 R015-R018) |")
+    md.append(
+        f"| auto-apply rule hit total | – | {totals['rule_hits']} | {len(rules)} 條規則總命中 (含 v3 新增 R015-R018) |"
+    )
     md.append(f"| tag_list segments (R016) | 0 | {totals.get('tag_list_segments', 0)} | v3 新增:自介段自動 skip |")
-    md.append(f"| ASR repetition segments (R017) | 0 | {totals.get('repetition_segments', 0)} | v3 新增:純重複噪音 outlier + 截斷 |")
-    md.append(f"| timestamp overlap segments | 0 | {totals.get('timestamp_overlap_segments', 0)} | v3 新增:SRT 結構問題只標記 |")
+    md.append(
+        f"| ASR repetition segments (R017) | 0 | {totals.get('repetition_segments', 0)} | v3 新增:純重複噪音 outlier + 截斷 |"
+    )
+    md.append(
+        f"| timestamp overlap segments | 0 | {totals.get('timestamp_overlap_segments', 0)} | v3 新增:SRT 結構問題只標記 |"
+    )
     md.append(f"| japanese normalization total | – | {totals['norm_total']} | 各類標準化累計次數 |\n")
 
     md.append("## 2. 欄位總覽\n")
     md.append("| field | target_type | risks |")
     md.append("| --- | --- | --- |")
-    md.append("| timestamp.start / end | string (HH:MM:SS.fff) | 部分檔案 ASR 切段邊界略偏;v3 新增 timestamp_overlap 偵測 |")
+    md.append(
+        "| timestamp.start / end | string (HH:MM:SS.fff) | 部分檔案 ASR 切段邊界略偏;v3 新增 timestamp_overlap 偵測 |"
+    )
     md.append("| text | string (cleaned + 標準化) | ASR 誤辨、garbled 粉絲名;R017 噪音段已截斷到 200 字 |")
     md.append("| raw_text | string (preserved) | 原樣保留 |")
     md.append("| punctuation_failed | bool | 22 段需重跑 punctuation |")
@@ -714,7 +761,9 @@ def render_report(
     md.append("| cleaning.applied_rules | list[string] | 套用的 rule_id (含 v3 新增 R015-R018) |")
     md.append("| cleaning.name_thanks_count | int | >=3 視為念觀眾名子 |")
     md.append("| cleaning.superchat_count | int | 偵測到的 super chat 標記次數 |")
-    md.append("| cleaning.issues | list[string] | japanese_normalized 細節、tag_list_dump、asr_repetition_artifact、srt_timestamp_overlap 等 |")
+    md.append(
+        "| cleaning.issues | list[string] | japanese_normalized 細節、tag_list_dump、asr_repetition_artifact、srt_timestamp_overlap 等 |"
+    )
     md.append("")
 
     md.append("## 3. 欄位格式統計\n")
@@ -723,14 +772,16 @@ def render_report(
     md.append("| --- | --- | --- |")
     for label in ["0 (空)", "1-100", "101-500", "501-1000", "1001-2000", "2001+"]:
         c = totals["length_buckets"].get(label, 0)
-        md.append(f"| {label} | {c} | {c/max(1,totals['segments_in'])*100:.1f}% |")
+        md.append(f"| {label} | {c} | {c / max(1, totals['segments_in']) * 100:.1f}% |")
     md.append("")
 
-    md.append(f"### 3.2 {len(rules)} 條 auto-apply 規則命中 (8 原始 ASR + {len(rules)-8} 擴展含 v3 新增 4 條)\n")
+    md.append(f"### 3.2 {len(rules)} 條 auto-apply 規則命中 (8 原始 ASR + {len(rules) - 8} 擴展含 v3 新增 4 條)\n")
     md.append("| rule_id | type | wrong_ja / pattern | right_ja | hit_count |")
     md.append("| --- | --- | --- | --- | --- |")
     for r in rules:
-        wrong_display = (r.get("wrong_ja") or r.get("regex_pattern") or "(structural detection)") or "(structural detection)"
+        wrong_display = (
+            r.get("wrong_ja") or r.get("regex_pattern") or "(structural detection)"
+        ) or "(structural detection)"
         right_display = (r.get("right_ja") or r.get("replacement") or "(skip / truncate)") or "(skip / truncate)"
         wrong_display = str(wrong_display)[:60]
         right_display = str(right_display)
@@ -745,16 +796,16 @@ def render_report(
         md.append(f"rule_id: {r['rule_id']}")
         md.append(f"type: {r['type']}")
         md.append(f"column_name: text")
-        md.append(f"condition: \"{r['condition']}\"")
-        md.append(f"action: \"{r['action']}\"")
-        md.append(f"example_before: \"{r['example_before']}\"")
-        md.append(f"example_after: \"{r['example_after']}\"")
+        md.append(f'condition: "{r["condition"]}"')
+        md.append(f'action: "{r["action"]}"')
+        md.append(f'example_before: "{r["example_before"]}"')
+        md.append(f'example_after: "{r["example_after"]}"')
         md.append(f"status_after: {r['status_after']}")
         md.append(f"risk_level: {r['risk_level']}")
         md.append(f"auto_apply: {str(r['auto_apply']).lower()}")
         md.append(f"hit_count: {r['hit_count']}")
-        md.append(f"validation_after: \"{r['validation_after']}\"")
-        md.append(f"reason: \"{r['reason']}\"")
+        md.append(f'validation_after: "{r["validation_after"]}"')
+        md.append(f'reason: "{r["reason"]}"')
         md.append("---")
     md.append("```\n")
 
@@ -793,7 +844,9 @@ def render_report(
     md.append("| --- | --- | --- | --- | --- |")
     for r in skip_rows[:10]:
         raw_excerpt = r["raw_value"].replace("|", "/")[:60]
-        md.append(f"| `{r['row_id']}` | {r['status']} | {r['name_thanks_count']} | {r['superchat_count']} | {raw_excerpt}... |")
+        md.append(
+            f"| `{r['row_id']}` | {r['status']} | {r['name_thanks_count']} | {r['superchat_count']} | {raw_excerpt}... |"
+        )
     md.append("")
 
     md.append("## 8. 建議 validation 規則 (Validation Rules)\n")
@@ -811,7 +864,9 @@ def render_report(
     md.append("- **R009-R012 (名字變體)**: 從 raw_text 驗證替換,確保無誤改,canonical 化有利於知識圖譜")
     md.append("- **R013 (メンシプ→メンバーシップ)**: 「メンシプ」是高頻口語,替換會增加字元長度;但語意不變")
     md.append("- **R014 (メン)**: 已被標 `auto_apply=false` 因歧義(可能指 member / membership / 成員),需人工")
-    md.append("- **fan_name_reading 段 (1284 段)**: 不在本次清洗範圍,即使套了 ASR 規則也標為 outlier + skip_for_downstream")
+    md.append(
+        "- **fan_name_reading 段 (1284 段)**: 不在本次清洗範圍,即使套了 ASR 規則也標為 outlier + skip_for_downstream"
+    )
     md.append("- **空 segment (14 段)**: 保留為 missing,不刪除")
     md.append("- **日文標準化**: 全形數字/英文字母 → 半形可能影響顯示但語意不變;若下游偏好全形可反轉")
     md.append("- **raw_text 永久保留**: 供日後還原或重新清洗\n")
@@ -835,7 +890,9 @@ def render_report(
     md.append("7. 套用 `rushia_ja_zh_vocab_extended.json` 的 102 個術語對照表做實體辨識\n")
 
     md.append("## 11. 各檔案清洗彙總\n")
-    md.append("| file | segments | ok | normalized | missing | outlier (skip) | need_review | rule_hits | norm_segments |")
+    md.append(
+        "| file | segments | ok | normalized | missing | outlier (skip) | need_review | rule_hits | norm_segments |"
+    )
     md.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for f in file_stats:
         sc = f["status_counts"]
@@ -894,12 +951,11 @@ def main() -> int:
         ),
         "skip_segments": sum(s["skip_segments"] for s in file_stats),
         "rule_hits": sum(sum(s["applied_rule_hits"].values()) for s in file_stats),
-        "norm_segments": sum(
-            1 for s in file_stats
-            for k in s["issues"] if k.startswith("japanese_normalized")
-        ),
+        "norm_segments": sum(1 for s in file_stats for k in s["issues"] if k.startswith("japanese_normalized")),
         "norm_total": sum(
-            v for s in file_stats for k, v in s["issues"].items()
+            v
+            for s in file_stats
+            for k, v in s["issues"].items()
             if k.startswith("japanese_normalized")
             for v in []  # values 已經在 k 內,不重算
         ),
@@ -939,18 +995,12 @@ def main() -> int:
                 totals["translation_priority_dist"][tp] += 1
 
     # 寫 rules.json
-    (REPORTS_DIR / "rules.json").write_text(
-        json.dumps(rules, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    (REPORTS_DIR / "rules.json").write_text(json.dumps(rules, ensure_ascii=False, indent=2), encoding="utf-8")
     # lineage + validation
     lineage = build_lineage(rules)
     validation = build_validation(rules)
-    (REPORTS_DIR / "lineage.json").write_text(
-        json.dumps(lineage, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    (REPORTS_DIR / "validation.json").write_text(
-        json.dumps(validation, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    (REPORTS_DIR / "lineage.json").write_text(json.dumps(lineage, ensure_ascii=False, indent=2), encoding="utf-8")
+    (REPORTS_DIR / "validation.json").write_text(json.dumps(validation, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # summary
     summary = {
@@ -963,12 +1013,8 @@ def main() -> int:
             "jargon_standardization": sum(1 for r in rules if r["type"] == "jargon_standardization"),
         },
         "totals": totals,
-        "status_distribution": dict(Counter(
-            st for s in file_stats for st in s["status_counts"]
-        )),
-        "rule_hit_distribution": dict(Counter(
-            rid for s in file_stats for rid in s["applied_rule_hits"]
-        )),
+        "status_distribution": dict(Counter(st for s in file_stats for st in s["status_counts"])),
+        "rule_hit_distribution": dict(Counter(rid for s in file_stats for rid in s["applied_rule_hits"])),
         "review_queue_size": len(review_rows),
         "skip_queue_size": len(skip_rows),
     }
@@ -987,14 +1033,14 @@ def main() -> int:
     print(f"auto-replaced: {totals['changed_segments']}")
     print(f"日文標準化段數: {totals['norm_segments']}")
     print(f"review queue: {len(review_rows)}")
-    print(f"  - normalized: {sum(1 for r in review_rows if r['status']=='normalized')}")
-    print(f"  - missing: {sum(1 for r in review_rows if r['status']=='missing')}")
-    print(f"  - need_review: {sum(1 for r in review_rows if r['status']=='need_review')}")
+    print(f"  - normalized: {sum(1 for r in review_rows if r['status'] == 'normalized')}")
+    print(f"  - missing: {sum(1 for r in review_rows if r['status'] == 'missing')}")
+    print(f"  - need_review: {sum(1 for r in review_rows if r['status'] == 'need_review')}")
     print(f"skip queue (下游跳過): {len(skip_rows)}")
-    print(f"  - fan_name: {sum(1 for r in skip_rows if r['skip_reason']=='fan_name_reading_low_semantic_density')}")
-    print(f"  - tag_list (R016): {sum(1 for r in skip_rows if r['skip_reason']=='tag_list_dump_template')}")
-    print(f"  - asr_repetition (R017): {sum(1 for r in skip_rows if r['skip_reason']=='asr_repetition_artifact')}")
-    print(f"  - other: {sum(1 for r in skip_rows if r['skip_reason']=='downstream_skip')}")
+    print(f"  - fan_name: {sum(1 for r in skip_rows if r['skip_reason'] == 'fan_name_reading_low_semantic_density')}")
+    print(f"  - tag_list (R016): {sum(1 for r in skip_rows if r['skip_reason'] == 'tag_list_dump_template')}")
+    print(f"  - asr_repetition (R017): {sum(1 for r in skip_rows if r['skip_reason'] == 'asr_repetition_artifact')}")
+    print(f"  - other: {sum(1 for r in skip_rows if r['skip_reason'] == 'downstream_skip')}")
     print(f"規則命中總計: {totals['rule_hits']}")
     print(f"  - tag_list segments (R016 觸發): {totals['tag_list_segments']}")
     print(f"  - ASR repetition segments (R017 觸發): {totals['repetition_segments']}")

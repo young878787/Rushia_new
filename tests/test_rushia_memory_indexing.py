@@ -23,10 +23,31 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
 
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(conflicts[0]["subject"], "uruha_rushia")
-        self.assertEqual(conflicts[0]["predicate"], "preference")
+        self.assertEqual(conflicts[0]["predicate"], "food_preference")
         self.assertEqual(conflicts[0]["candidates"], ["ice cream", "sweet curry"])
         self.assertEqual(conflicts[0]["needs_human_review"], True)
         self.assertEqual(len(artifacts["review_queue"]["items"]), 1)
+
+    def test_preference_predicates_are_subtyped_before_conflict_grouping(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "喜歡", "Re:從零開始的異世界生活"),
+                        self._note("n2", "uruha_rushia", "喜歡", "恐怖遊戲"),
+                        self._note("n3", "uruha_rushia", "喜歡", "馬鈴薯味噌湯"),
+                    ]
+                )
+            ]
+        )
+
+        triples = {item["note_id"]: item for item in artifacts["kg_triples_preview"]["items"]}
+
+        self.assertEqual(triples["n1"]["predicate"], "work_preference")
+        self.assertEqual(triples["n2"]["predicate"], "game_preference")
+        self.assertEqual(triples["n3"]["predicate"], "food_preference")
+        self.assertTrue(all(item["relation_type"] == "preference" for item in triples.values()))
+        self.assertEqual(artifacts["conflict_queue"]["items"], [])
 
     def test_generic_transcript_only_predicate_does_not_create_conflict_queue_noise(self) -> None:
         artifacts = build_global_index_artifacts(
@@ -131,6 +152,29 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
                         self._note("n15", "uruha_rushia", "患有", "逆流性食道炎"),
                         self._note("n16", "uruha_rushia", "遊玩", "遊戲"),
                         self._note("n17", "uruha_rushia", "長時間", "耐久直播"),
+                        self._note("n18", "uruha_rushia", "自嘲", "自己是沒人性的傢伙"),
+                        self._note("n19", "uruha_rushia", "感到害怕", "遊戲中的音效與怪物"),
+                        self._note("n20", "uruha_rushia", "被稱為", "強陣組"),
+                        self._note("n21", "uruha_rushia", "選擇", "放鬆的歌曲"),
+                        self._note("n22", "uruha_rushia", "刻意壓低", "音量"),
+                        self._note("n23", "uruha_rushia", "進行自我介紹", "潤羽露西亞"),
+                        self._note("n24", "uruha_rushia", "感嘆", "世界依然美好"),
+                        self._note("n25", "uruha_rushia", "收集", "靈魂碎片"),
+                        self._note("n26", "uruha_rushia", "共鳴", "寶鐘瑪琳的經驗"),
+                        self._note("n27", "uruha_rushia", "談論", "赤井心吃狼蛛的話題"),
+                        self._note("n28", "uruha_rushia", "為自己打氣", "不會被抓到"),
+                        self._note("n29", "uruha_rushia", "猶豫是否", "放棄直播"),
+                        self._note("n30", "uruha_rushia", "感到困惑", "遊戲中的門與路線"),
+                        self._note("n31", "uruha_rushia", "記住", "遊戲捷徑"),
+                        self._note("n32", "uruha_rushia", "喜歡赤井心的舞蹈", "赤井心的轉圈舞蹈"),
+                        self._note("n33", "uruha_rushia", "回顧", "達成百萬訂閱的心路歷程"),
+                        self._note("n34", "uruha_rushia", "承認", "嫉妒粉絲關注其他女孩"),
+                        self._note("n35", "uruha_rushia", "決定", "直播標籤為「露西亞live」"),
+                        self._note("n36", "uruha_rushia", "公布", "可愛部位排行榜第二名"),
+                        self._note("n37", "uruha_rushia", "對「強陣組」稱呼感到不滿", "強陣組稱呼"),
+                        self._note("n38", "uruha_rushia", "平常不出門", "平常都窩在房間裡"),
+                        self._note("n39", "uruha_rushia", "逐漸習慣", "遊戲節奏"),
+                        self._note("n40", "uruha_rushia", "吃了赤井心的料理後身體不適", "黑芝麻蝦捲漢堡排"),
                     ]
                 )
             ]
@@ -155,6 +199,46 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
         self.assertEqual(triples["n15"]["relation_type"], "health_state")
         self.assertEqual(triples["n16"]["relation_type"], "event_action")
         self.assertEqual(triples["n17"]["relation_type"], "temporal")
+        for note_id in ("n18", "n23"):
+            self.assertEqual(triples[note_id]["relation_type"], "self_description")
+        for note_id in ("n19", "n24", "n28", "n30"):
+            self.assertEqual(triples[note_id]["relation_type"], "emotional_state")
+        for note_id in ("n20", "n26"):
+            self.assertEqual(triples[note_id]["relation_type"], "relationship")
+        for note_id in ("n21", "n22", "n25"):
+            self.assertEqual(triples[note_id]["relation_type"], "event_action")
+        self.assertEqual(triples["n27"]["relation_type"], "mentions")
+        self.assertEqual(triples["n29"]["relation_type"], "speculation")
+        for note_id in ("n31", "n33"):
+            self.assertEqual(triples[note_id]["relation_type"], "mentions")
+        self.assertEqual(triples["n32"]["predicate"], "preference")
+        self.assertEqual(triples["n32"]["relation_type"], "preference")
+        for note_id in ("n35", "n36", "n39"):
+            self.assertEqual(triples[note_id]["relation_type"], "event_action")
+        self.assertEqual(triples["n34"]["relation_type"], "mentions")
+        self.assertEqual(triples["n37"]["relation_type"], "emotional_state")
+        self.assertEqual(triples["n38"]["relation_type"], "self_description")
+        self.assertEqual(triples["n40"]["relation_type"], "health_state")
+        self.assertNotIn("related_to", {triples[f"n{index}"]["relation_type"] for index in range(31, 41)})
+
+    def test_transcript_discovered_subaru_entity_gets_canonical_metadata(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "mentions", "大空昴送了插畫"),
+                    ]
+                )
+            ]
+        )
+
+        entities = {item["entity_id"]: item for item in artifacts["entity_index"]["entities"]}
+        triple = artifacts["kg_triples_preview"]["items"][0]
+
+        self.assertEqual(triple["object_entity_id"], "oozora_subaru")
+        self.assertEqual(entities["oozora_subaru"]["display_name_zh"], "大空昴")
+        self.assertEqual(entities["oozora_subaru"]["display_name_ja"], "大空スバル")
+        self.assertIn("subaru", entities["oozora_subaru"]["aliases"])
 
     def test_duplicate_memory_does_not_duplicate_index(self) -> None:
         memory_item = {
@@ -246,6 +330,198 @@ class RushiaMemoryIndexingTests(unittest.TestCase):
             memory["persona_ready_reasons"],
             ["multi_source", "stable", "explicit_or_contextual", "confidence_gte_0_75"],
         )
+
+    def test_publishable_and_candidate_views_split_memory_layers(self) -> None:
+        graph_only_memory = {
+            "memory_id": "m-graph",
+            "category": "stable_profile",
+            "title": "死靈法師設定",
+            "summary_zh_tw": "潤羽露西亞以死靈法師設定介紹自己。",
+            "support_level": "explicit",
+            "confidence_score": 0.9,
+            "stability": "stable",
+            "atomic_note_ids": ["n1"],
+            "graph_ready": True,
+        }
+        persona_ready_memory = {
+            "category": "trait",
+            "title": "開朗互動",
+            "summary_zh_tw": "潤羽露西亞在多場直播中開朗地與觀眾互動。",
+            "support_level": "explicit",
+            "confidence_score": 0.9,
+            "stability": "stable",
+            "atomic_note_ids": ["n2"],
+            "graph_ready": True,
+        }
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "mentions", "大空昴"),
+                        self._note("n2", "uruha_rushia", "mentions", "赤井心"),
+                        self._note("n3", "uruha_rushia", "mentions", "寶鐘瑪琳"),
+                        self._note("n4", "uruha_rushia", "mentions", "兔田佩克拉"),
+                        self._note("n5", "uruha_rushia", "mentions", "大空スバル"),
+                    ],
+                    memory_items=[graph_only_memory, {**persona_ready_memory, "memory_id": "m2"}],
+                ),
+                self._memory_artifact(
+                    source_path="data_cleaned/雜談/source-b.json",
+                    memory_items=[{**persona_ready_memory, "memory_id": "m3"}],
+                ),
+            ]
+        )
+
+        graph_titles = {item["title"] for item in artifacts["graph_memory_publishable"]["items"]}
+        candidate_titles = {item["title"] for item in artifacts["persona_memory_candidates"]["items"]}
+        persona_titles = {item["title"] for item in artifacts["persona_memory_publishable"]["items"]}
+
+        self.assertEqual(artifacts["graph_memory_publishable"]["item_count"], 2)
+        self.assertEqual(graph_titles, {"死靈法師設定", "開朗互動"})
+        self.assertEqual(artifacts["persona_memory_candidates"]["item_count"], 1)
+        self.assertEqual(candidate_titles, {"死靈法師設定"})
+        self.assertEqual(artifacts["persona_memory_publishable"]["item_count"], 1)
+        self.assertEqual(persona_titles, {"開朗互動"})
+
+    def test_empty_kg_triples_block_graph_publishable_view(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m-graph",
+                            "category": "trait",
+                            "title": "室內派",
+                            "summary_zh_tw": "潤羽露西亞自述平常都在房間裡。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "stability": "stable",
+                            "atomic_note_ids": ["n1"],
+                        }
+                    ]
+                )
+            ]
+        )
+
+        memory = artifacts["memory_index"]["memory_index"][0]
+
+        self.assertEqual(memory["graph_ready"], True)
+        self.assertEqual(memory["graph_publishable"], False)
+        self.assertEqual(memory["graph_publish_gate"], "blocked_empty_kg_triples")
+        self.assertEqual(memory["graph_publish_reasons"], ["empty_kg_triples"])
+        self.assertEqual(artifacts["graph_memory_publishable"]["items"], [])
+        self.assertEqual(artifacts["graph_memory_publishable"]["graph_quality_blockers"], ["empty_kg_triples"])
+
+    def test_single_source_event_scoped_memory_is_not_graph_publishable(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    memory_items=[
+                        {
+                            "memory_id": "m-event",
+                            "category": "trait",
+                            "title": "單場直播反應",
+                            "summary_zh_tw": "潤羽露西亞在單場直播中表現出害怕反應。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "stability": "stable",
+                            "atomic_note_ids": ["n1"],
+                            "related_event_ids": ["e1"],
+                        }
+                    ]
+                )
+            ]
+        )
+
+        memory = artifacts["memory_index"]["memory_index"][0]
+
+        self.assertEqual(memory["source_count"], 1)
+        self.assertEqual(memory["graph_ready"], True)
+        self.assertEqual(memory["graph_publishable"], False)
+        self.assertEqual(memory["graph_publish_gate"], "blocked_single_source_event_scoped")
+        self.assertIn("single_source_event_scoped", memory["graph_publish_reasons"])
+        self.assertEqual(artifacts["graph_memory_publishable"]["items"], [])
+
+    def test_batch_graph_quality_blocks_graph_publishable_view(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "未定義述語", "文字物件"),
+                    ],
+                    memory_items=[
+                        {
+                            "memory_id": "m-graph",
+                            "category": "trait",
+                            "title": "室內派",
+                            "summary_zh_tw": "潤羽露西亞自述平常都在房間裡。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "stability": "stable",
+                            "atomic_note_ids": ["n1"],
+                        }
+                    ],
+                )
+            ]
+        )
+
+        memory = artifacts["memory_index"]["memory_index"][0]
+        graph_view = artifacts["graph_memory_publishable"]
+
+        self.assertEqual(memory["graph_ready"], True)
+        self.assertEqual(memory["graph_publishable"], False)
+        self.assertEqual(memory["graph_publish_gate"], "blocked_high_related_to_ratio")
+        self.assertIn("high_related_to_ratio", memory["graph_publish_reasons"])
+        self.assertIn("unknown_relation_predicates", memory["graph_publish_reasons"])
+        self.assertIn("low_object_entity_link_ratio", memory["graph_publish_reasons"])
+        self.assertEqual(graph_view["items"], [])
+        self.assertEqual(
+            graph_view["graph_quality_blockers"],
+            ["high_related_to_ratio", "unknown_relation_predicates", "low_object_entity_link_ratio"],
+        )
+
+    def test_translation_coverage_loss_blocks_graph_publishable_view(self) -> None:
+        artifacts = build_global_index_artifacts(
+            [
+                self._memory_artifact(
+                    atomic_notes=[
+                        self._note("n1", "uruha_rushia", "mentions", "大空昴"),
+                        self._note("n2", "uruha_rushia", "mentions", "赤井心"),
+                        self._note("n3", "uruha_rushia", "mentions", "寶鐘瑪琳"),
+                        self._note("n4", "uruha_rushia", "mentions", "兔田佩克拉"),
+                        self._note("n5", "uruha_rushia", "mentions", "大空スバル"),
+                    ],
+                    memory_items=[
+                        {
+                            "memory_id": "m-graph",
+                            "category": "trait",
+                            "title": "室內派",
+                            "summary_zh_tw": "潤羽露西亞自述平常都在房間裡。",
+                            "support_level": "explicit",
+                            "confidence_score": 0.9,
+                            "stability": "stable",
+                            "atomic_note_ids": ["n1"],
+                        }
+                    ],
+                )
+            ],
+            translation_coverage_summary={
+                "non_ok_segment_count": 1,
+                "memory_coverage_loss_reasons": {"needs_review": 1},
+                "source_files_with_translation_gaps": ["data_cleaned/雜談/source-a.json"],
+            },
+        )
+
+        memory = artifacts["memory_index"]["memory_index"][0]
+        graph_view = artifacts["graph_memory_publishable"]
+
+        self.assertEqual(memory["graph_ready"], True)
+        self.assertEqual(memory["graph_publishable"], False)
+        self.assertEqual(memory["graph_publish_gate"], "blocked_translation_coverage_loss")
+        self.assertEqual(memory["graph_publish_reasons"], ["translation_coverage_loss"])
+        self.assertEqual(graph_view["items"], [])
+        self.assertEqual(graph_view["graph_quality_blockers"], ["translation_coverage_loss"])
+        self.assertEqual(graph_view["translation_coverage_summary"]["non_ok_segment_count"], 1)
 
     def test_invalid_category_is_normalized_to_uncertain_in_memory_index(self) -> None:
         artifacts = build_global_index_artifacts(

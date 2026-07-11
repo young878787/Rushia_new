@@ -329,7 +329,12 @@ class RushiaMemoryManifestTests(unittest.TestCase):
             self.assertEqual(pack["alias_map"]["潤羽るしあ"], "uruha_rushia")
             self.assertEqual(pack["alias_map"]["るーしー"], "uruha_rushia")
             self.assertEqual(pack["alias_map"]["寶鐘瑪琳"], "houshou_marine")
-            self.assertGreaterEqual(len(pack["canonical_entities"]), 5)
+            self.assertEqual(pack["alias_map"]["大空スバル"], "oozora_subaru")
+            self.assertEqual(pack["alias_map"]["subaru"], "oozora_subaru")
+            self.assertGreaterEqual(len(pack["canonical_entities"]), 6)
+            canonical_by_id = {item["entity_id"]: item for item in pack["canonical_entities"]}
+            self.assertEqual(canonical_by_id["oozora_subaru"]["display_name_zh"], "大空昴")
+            self.assertEqual(canonical_by_id["oozora_subaru"]["display_name_ja"], "大空スバル")
             self.assertIn("display_name_zh", pack["canonical_entities"][1])
             self.assertEqual(pack["known_events"], [])
             self.assertTrue(any(item.get("source_section") == "人際互動" for item in pack["known_relationship_texts"]))

@@ -38,3 +38,4 @@ Thumbs.db
 /data_memory/
 .agents/skills/
 .agent/
+rag_storage/

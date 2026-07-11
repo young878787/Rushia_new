@@ -364,3 +364,23 @@ data_cleaned/<category>/*.json
 6. 簡潔與 token 節省
 
 若修改程式碼後仍需依賴 graph 結果進行後續分析，應重新執行 index/update；若 graph 結果與實際檔案不一致，以實際檔案為準並更新索引。
+
+---
+
+## 8. LightRAG 維運
+
+本 repo 用本地 LightRAG（`http://127.0.0.1:9621`）做 `data_memory` 的 read-model。
+維運 / 優化請用以下入口：
+
+- **狀態稽核**（唯讀、推薦隨時跑）：
+  `python .agents/skills/lightrag-state-inspector/scripts/lightrag_inspect.py`
+  產出在 `report/lightrag-state-inspector/`（`audit-report.md` / `optimization.md` / `command-cheatsheet.md` / `snapshot.json`）。
+- **資料同步**（mutation）：
+  `python lightrag_memory_sync.py {import|reset|refresh|status}` — 已存在，沿用。
+- **未來規劃**（v0，未實作）：把 skills 餵進 LightRAG 見 `report/lightrag-skills/`。
+
+注意事項：
+- 預設 workspace = `(default)`；與 `data_memory` 共用一個 KB。
+- 任何 `DELETE /documents*` 之前先看 `pipeline_busy` 與 `pending_enqueues`。
+- 任何 `POST /graph/entity/*` 之前先 `GET /graph/entity/exists` 確認。
+- 重要 mutation 跑完建議再跑一次 `lightrag_inspect.py` 看 label/relation 數變化。

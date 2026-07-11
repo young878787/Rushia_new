@@ -59,45 +59,43 @@ async def process_audio_async(
     def _record_audio(status: str) -> None:
         if batch_log is None:
             return
-        batch_log.record_audio({
-            "run_id": batch_log.run_id,
-            "audio_path": str(wav_path),
-            "relative_stem": str(relative_stem),
-            "output_path": str(output_path),
-            "final_output_path": str(output_path),
-            "final_output_kind": "json",
-            "chunk_log_path": str(chunk_log_path),
-            "retry_source": "chunk_log_path",
-            "status": status,
-            "summary": {
-                "total_duration": total_duration,
-                "total_chunks": len(chunks),
-                "completed_chunks": len(completed_segments),
-                "asr_failed": len(asr_failed_chunks),
-                "punctuation_failed": len(punctuation_failed_chunks),
-                "format_errors": len(format_errors),
-                "verification_warnings": len(verification_warnings),
-                "pipeline_errors": len(pipeline_errors),
-            },
-            "errors": {
-                "asr_failed_chunks": asr_failed_chunks,
-                "punctuation_failed_chunks": punctuation_failed_chunks,
-                "format_errors": format_errors,
-                "verification_warnings": verification_warnings,
-                "pipeline_errors": pipeline_errors,
-            },
-        })
+        batch_log.record_audio(
+            {
+                "run_id": batch_log.run_id,
+                "audio_path": str(wav_path),
+                "relative_stem": str(relative_stem),
+                "output_path": str(output_path),
+                "final_output_path": str(output_path),
+                "final_output_kind": "json",
+                "chunk_log_path": str(chunk_log_path),
+                "retry_source": "chunk_log_path",
+                "status": status,
+                "summary": {
+                    "total_duration": total_duration,
+                    "total_chunks": len(chunks),
+                    "completed_chunks": len(completed_segments),
+                    "asr_failed": len(asr_failed_chunks),
+                    "punctuation_failed": len(punctuation_failed_chunks),
+                    "format_errors": len(format_errors),
+                    "verification_warnings": len(verification_warnings),
+                    "pipeline_errors": len(pipeline_errors),
+                },
+                "errors": {
+                    "asr_failed_chunks": asr_failed_chunks,
+                    "punctuation_failed_chunks": punctuation_failed_chunks,
+                    "format_errors": format_errors,
+                    "verification_warnings": verification_warnings,
+                    "pipeline_errors": pipeline_errors,
+                },
+            }
+        )
 
     def _preserve_failed_chunk(idx: int, chunk_file: Path) -> Path | None:
         """保存 ASR 最終失敗 chunk，供後續只重跑失敗片段。"""
         if batch_log is None or not chunk_file.exists():
             return None
 
-        preserved_path = (
-            batch_log.run_dir
-            / relative_stem
-            / chunk_file.name
-        )
+        preserved_path = batch_log.run_dir / relative_stem / chunk_file.name
         preserved_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(chunk_file, preserved_path)
         print(f"🧩 已保存失敗 chunk {idx}：{preserved_path}")
@@ -201,7 +199,9 @@ async def process_audio_async(
                                     preserved_chunk_file=preserved_chunk_file,
                                 )
                             )
-                            await write_queue.put(make_write_item(idx, chunk, "", failed=True, punctuation_failed=False))
+                            await write_queue.put(
+                                make_write_item(idx, chunk, "", failed=True, punctuation_failed=False)
+                            )
                     else:
                         await punctuate_queue.put((idx, chunk, raw_text, 0))
                 except Exception as exc:
@@ -296,7 +296,9 @@ async def process_audio_async(
                         )
                     )
 
-                await write_queue.put(make_write_item(idx, chunk, final_text, failed=False, punctuation_failed=punctuation_failed))
+                await write_queue.put(
+                    make_write_item(idx, chunk, final_text, failed=False, punctuation_failed=punctuation_failed)
+                )
                 punctuate_queue.task_done()
 
         async def _writer_worker() -> None:
@@ -333,14 +335,8 @@ async def process_audio_async(
                 for i, chunk_file in enumerate(chunk_files):
                     await transcribe_queue.put((i, chunks[i], chunk_file, 0))
 
-                vllm_tasks = [
-                    asyncio.create_task(_vllm_worker(i, session))
-                    for i in range(vllm_workers)
-                ]
-                punctuation_tasks = [
-                    asyncio.create_task(_punctuation_worker(i))
-                    for i in range(punctuation_workers)
-                ]
+                vllm_tasks = [asyncio.create_task(_vllm_worker(i, session)) for i in range(vllm_workers)]
+                punctuation_tasks = [asyncio.create_task(_punctuation_worker(i)) for i in range(punctuation_workers)]
                 writer_task = asyncio.create_task(_writer_worker())
 
                 await transcribe_queue.join()
@@ -366,10 +362,12 @@ async def process_audio_async(
                 final=True,
             )
         except Exception as exc:
-            format_errors.append({
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            })
+            format_errors.append(
+                {
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }
+            )
             raise
         print(f"💾 最終結果已儲存：{output_path}")
 
@@ -404,10 +402,12 @@ async def process_audio_async(
 
     except Exception as e:
         print(f"❌ 處理 {wav_path.name} 時發生錯誤：{e}")
-        pipeline_errors.append({
-            "error_type": type(e).__name__,
-            "message": str(e),
-        })
+        pipeline_errors.append(
+            {
+                "error_type": type(e).__name__,
+                "message": str(e),
+            }
+        )
         _record_audio("pipeline_failed")
         cleanup_temp(temp_dir)
         return False

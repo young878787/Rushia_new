@@ -71,10 +71,7 @@ def summarize_stream(
         "title": _normalize_generated_text(str(result.get("title") or _source_stem(bilingual_artifact))),
         "summary_zh_tw": _normalize_generated_text(str(result.get("summary_zh_tw") or "").strip()),
         "key_topics": [_normalize_generated_text(item) for item in _string_list(result.get("key_topics"))],
-        "event_candidates": [
-            _normalize_event_candidate(item)
-            for item in _dict_list(result.get("event_candidates"))
-        ],
+        "event_candidates": [_normalize_event_candidate(item) for item in _dict_list(result.get("event_candidates"))],
         "needs_review": bool(result.get("needs_review", False)),
     }
 
@@ -98,7 +95,7 @@ def tag_stream_memory(
                     "- 每個 atomic_note 必須有 subject / predicate / object / claim_zh_tw\n"
                     "- 每個 atomic_note 必須有 evidence_refs（至少 1 個 segment 引用，否則整批 fail）\n"
                     "- 每個 memory_item 必須有 atomic_note_ids（至少 1 個 note id，否則整批 fail）\n"
-                    "- evidence_refs[*] 格式：{\"segment_index\": <int>}，必須對應輸入 segments[] 內的真實 index\n"
+                    '- evidence_refs[*] 格式：{"segment_index": <int>}，必須對應輸入 segments[] 內的真實 index\n'
                     "- event_items[*].participant_entity_ids 必須列出事件中的主要參與 entity machine IDs\n"
                     "- atomic_notes[*].object 若是已知人物/entity，object 保留文字，並另外填 object_entity_id machine ID\n"
                     "\n"
@@ -228,14 +225,20 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
                     json.dumps(note, ensure_ascii=False),
                 )
                 raise ValueError(f"atomic_note missing {field}: index={index}")
-        note["note_id"] = f"{stable_text_id(source_key, 'note', index, note.get('subject', ''), note.get('predicate', ''), note.get('object', ''), note.get('claim_zh_tw', ''))}-n{index:04d}"
+        note["note_id"] = (
+            f"{stable_text_id(source_key, 'note', index, note.get('subject', ''), note.get('predicate', ''), note.get('object', ''), note.get('claim_zh_tw', ''))}-n{index:04d}"
+        )
         if model_note_id:
             note_id_map[model_note_id] = note["note_id"]
         note["claim_zh_tw"] = _truncate_text(
             _normalize_generated_text(str(note.get("claim_zh_tw") or "")),
             MAX_MEMORY_CLAIM_CHARS,
         )
-        note["object_entity_id"] = _canonical_entity_id(note.get("object_entity_id")) if str(note.get("object_entity_id") or "").strip() else ""
+        note["object_entity_id"] = (
+            _canonical_entity_id(note.get("object_entity_id"))
+            if str(note.get("object_entity_id") or "").strip()
+            else ""
+        )
         note["related_entities"] = _canonical_entity_ids(note.get("related_entities"))
         note["support_level"] = _support_level(note.get("support_level"))
         note["confidence_score"] = _confidence_score(note.get("confidence_score"))
@@ -268,7 +271,9 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
             _normalize_generated_text(str(event.get("summary_zh_tw") or "")),
             MAX_MEMORY_SUMMARY_CHARS,
         )
-        event["event_id"] = f"{stable_text_id(source_key, 'event', index, event.get('title', ''), event.get('summary_zh_tw', ''))}-e{index:04d}"
+        event["event_id"] = (
+            f"{stable_text_id(source_key, 'event', index, event.get('title', ''), event.get('summary_zh_tw', ''))}-e{index:04d}"
+        )
         if model_event_id:
             event_id_map[model_event_id] = event["event_id"]
         event["support_level"] = _support_level(event.get("support_level"))
@@ -301,7 +306,9 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
             MAX_MEMORY_SUMMARY_CHARS,
         )
         memory["category"] = normalized_category
-        memory["memory_id"] = f"{stable_text_id(source_key, 'memory', index, normalized_category, memory.get('title', ''), memory.get('summary_zh_tw', ''))}-m{index:04d}"
+        memory["memory_id"] = (
+            f"{stable_text_id(source_key, 'memory', index, normalized_category, memory.get('title', ''), memory.get('summary_zh_tw', ''))}-m{index:04d}"
+        )
         memory["source_type"] = str(memory.get("source_type") or "transcript")
         memory["support_level"] = _support_level(memory.get("support_level"))
         memory["confidence_score"] = _confidence_score(memory.get("confidence_score"))
@@ -335,7 +342,11 @@ def normalize_memory_payload(payload: dict[str, Any], source_key: str) -> dict[s
         else:
             memory["needs_review"] = bool(memory.get("needs_review", False))
         review_flags = _memory_review_flags(memory, original_category=original_category)
-        if normalized_category == "uncertain" and original_category.strip() and original_category.casefold() not in ALLOWED_MEMORY_CATEGORIES:
+        if (
+            normalized_category == "uncertain"
+            and original_category.strip()
+            and original_category.casefold() not in ALLOWED_MEMORY_CATEGORIES
+        ):
             memory["needs_review"] = True
             if "unknown_category" not in review_flags:
                 review_flags.append("unknown_category")

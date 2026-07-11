@@ -43,9 +43,7 @@ def _vllm_retry_wait(attempt: int) -> float:
     return VLLM_RETRY_WAITS[-1]
 
 
-def _classify_clean_failure(
-    raw_text: str | None, cleaned: str, lowered: str
-) -> str | None:
+def _classify_clean_failure(raw_text: str | None, cleaned: str, lowered: str) -> str | None:
     """依序判斷清理後文字為何被視為無效，回傳原因字串。"""
     if raw_text is None:
         return "vllm_returned_null"

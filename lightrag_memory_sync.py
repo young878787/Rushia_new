@@ -1,0 +1,425 @@
+"""Sync Rushia memory artifacts into a local LightRAG server.
+
+The source of truth remains data_memory/index/*.json. This script only creates
+read-model documents for LightRAG and can reset LightRAG before re-importing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+DEFAULT_BASE_URL = "http://127.0.0.1:9621"
+DEFAULT_OUTPUT = Path("reports/lightrag_import/memory_docs_payload.json")
+
+
+class ProjectionBlocked(RuntimeError):
+    """Raised before any mutation when the projection contract is not met."""
+
+
+@dataclass(frozen=True)
+class Projection:
+    payload: dict[str, Any]
+    summary: dict[str, Any]
+
+
+def read_json(path: Path) -> Any:
+    with path.open("r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
+def first_existing_list(payload: Any, *keys: str) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _has_evidence(item: dict[str, Any]) -> bool:
+    return bool(item.get("atomic_note_ids") or item.get("source_paths") or item.get("evidence_refs"))
+
+
+def _memory_text(item: dict[str, Any]) -> str:
+    title = str(item.get("title") or "").strip()
+    summary = str(item.get("summary_zh_tw") or item.get("summary") or "").strip()
+    return "\n".join(part for part in (title, summary) if part)
+
+
+def build_projection(index_dir: Path, *, mode: str, poc_limit: int | None) -> Projection:
+    if mode == "publish":
+        view = read_json(index_dir / "graph_memory_publishable.json")
+        candidates = first_existing_list(view, "items")
+        invalid = [item for item in candidates if item.get("graph_publishable") is not True]
+        if invalid:
+            raise ProjectionBlocked("publishable view contains graph_publishable != true items")
+        if not candidates:
+            blockers = view.get("graph_quality_blockers", []) if isinstance(view, dict) else []
+            raise ProjectionBlocked(
+                "publishable view is empty; "
+                f"blockers={blockers}. "
+                "Production publish remains blocked. To explicitly rebuild the local "
+                "LightRAG PoC from reviewed, evidence-backed graph-ready memories, use "
+                "--projection-mode poc --poc-limit N (N must be a positive explicit limit)."
+            )
+        selected = candidates
+        skipped = 0
+    elif mode == "poc":
+        if poc_limit is not None and poc_limit <= 0:
+            raise ProjectionBlocked("--poc-limit must be positive when provided")
+        memory_index = read_json(index_dir / "memory_index.json")
+        candidates = first_existing_list(memory_index, "memory_index", "items")
+        eligible = [
+            item
+            for item in candidates
+            if item.get("graph_ready") is True
+            and item.get("needs_review") is not True
+            and _has_evidence(item)
+        ]
+        selected = eligible if poc_limit is None else eligible[:poc_limit]
+        skipped = len(candidates) - len(selected)
+        if not selected:
+            raise ProjectionBlocked("no graph-ready, reviewed, evidence-backed memories are eligible for PoC")
+    else:
+        raise ValueError(f"unsupported projection mode: {mode}")
+
+    docs: list[tuple[str, str]] = []
+    for item in selected:
+        memory_id = str(item.get("canonical_memory_id") or "").strip()
+        text = _memory_text(item)
+        if not memory_id or not text:
+            raise ProjectionBlocked("selected memory is missing canonical_memory_id or natural-language text")
+        docs.append((text, f"data://memory/{memory_id}"))
+
+    payload = {
+        "texts": [text for text, _source in docs],
+        "file_sources": [source for _text, source in docs],
+        "chunking": {
+            "strategy": "recursive_character",
+            "params": {
+                "chunk_token_size": 1000,
+            },
+        },
+    }
+    return Projection(
+        payload=payload,
+        summary={
+            "mode": mode,
+            "selected": len(selected),
+            "eligible": len(candidates) if mode == "publish" else len(eligible),
+            "limit": poc_limit,
+            "skipped": skipped,
+            "blocked": max(0, len(candidates) - len(selected)),
+            "file_sources": payload["file_sources"],
+        },
+    )
+
+
+def build_projection_from_args(args: argparse.Namespace) -> Projection:
+    projection = build_projection(
+        Path(args.index_dir),
+        mode=args.projection_mode,
+        poc_limit=args.poc_limit,
+    )
+    projection.payload["chunking"] = {
+        "strategy": args.chunking_strategy,
+        "params": {"chunk_token_size": args.chunk_token_size},
+    }
+    return projection
+
+
+def api_url(base_url: str, path: str, api_key: str | None = None) -> str:
+    url = base_url.rstrip("/") + path
+    if not api_key:
+        return url
+    query = urllib.parse.urlencode({"api_key_header_value": api_key})
+    return f"{url}?{query}"
+
+
+def request_json(
+    method: str,
+    base_url: str,
+    path: str,
+    *,
+    payload: Any | None = None,
+    api_key: str | None = None,
+    timeout: int = 60,
+) -> Any:
+    data = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    request = urllib.request.Request(
+        api_url(base_url, path, api_key),
+        data=data,
+        headers=headers,
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8")
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {exc.code} {method} {path}: {body}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Cannot reach LightRAG at {base_url}: {exc}") from exc
+
+
+def print_json(payload: Any) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def run_validate(skip_validate: bool) -> None:
+    if skip_validate:
+        return
+    result = subprocess.run(
+        [sys.executable, "-m", "rushia_memory", "validate"],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if result.stdout.strip():
+        print(result.stdout.strip())
+    if result.returncode != 0:
+        if result.stderr.strip():
+            print(result.stderr.strip(), file=sys.stderr)
+        raise SystemExit(result.returncode)
+
+
+def command_export(args: argparse.Namespace) -> int:
+    projection = build_projection_from_args(args)
+    write_projection(args, projection)
+    print(f"wrote {args.output} docs={len(projection.payload['texts'])}")
+    return 0
+
+
+def write_projection(args: argparse.Namespace, projection: Projection) -> None:
+    output_path = Path(args.output)
+    write_json(output_path, projection.payload)
+    manifest_path = output_path.with_name(f"{output_path.stem}.manifest.json")
+    write_json(manifest_path, projection.summary)
+    print_json(projection.summary)
+
+
+def import_projection(args: argparse.Namespace, projection: Projection) -> int:
+    write_projection(args, projection)
+    print(f"prepared {args.output} docs={len(projection.payload['texts'])}")
+    if args.dry_run:
+        print("dry-run: did not send documents to LightRAG")
+        return 0
+    response = request_json(
+        "POST",
+        args.base_url,
+        "/documents/texts",
+        payload=projection.payload,
+        api_key=args.api_key,
+        timeout=args.timeout,
+    )
+    print_json(response)
+    if args.wait:
+        wait_until_idle(args)
+    return 0
+
+
+def command_import(args: argparse.Namespace) -> int:
+    run_validate(args.skip_validate)
+    projection = build_projection_from_args(args)
+    return import_projection(args, projection)
+
+
+def command_reset(args: argparse.Namespace) -> int:
+    if not args.yes:
+        print("refusing to reset LightRAG without --yes", file=sys.stderr)
+        return 2
+    response = request_json(
+        "DELETE",
+        args.base_url,
+        "/documents",
+        api_key=args.api_key,
+        timeout=args.timeout,
+    )
+    print_json(response)
+    status = response.get("status") if isinstance(response, dict) else None
+    if status not in ("success", "partial_success"):
+        return 1
+    if args.clear_cache:
+        cache_response = request_json(
+            "POST",
+            args.base_url,
+            "/documents/clear_cache",
+            payload={},
+            api_key=args.api_key,
+            timeout=args.timeout,
+        )
+        print_json(cache_response)
+    if args.wait:
+        wait_until_idle(args)
+    return 0
+
+
+def command_refresh(args: argparse.Namespace) -> int:
+    run_validate(args.skip_validate)
+    projection = build_projection_from_args(args)
+    if args.dry_run:
+        return import_projection(args, projection)
+    reset_code = command_reset(args)
+    if reset_code != 0:
+        return reset_code
+    return import_projection(args, projection)
+
+
+def command_status(args: argparse.Namespace) -> int:
+    health = request_json("GET", args.base_url, "/health", api_key=args.api_key, timeout=args.timeout)
+    counts = request_json(
+        "GET",
+        args.base_url,
+        "/documents/status_counts",
+        api_key=args.api_key,
+        timeout=args.timeout,
+    )
+    pipeline = request_json(
+        "GET",
+        args.base_url,
+        "/documents/pipeline_status",
+        api_key=args.api_key,
+        timeout=args.timeout,
+    )
+    print_json(
+        {
+            "health": {
+                "status": health.get("status") if isinstance(health, dict) else health,
+                "working_directory": health.get("working_directory") if isinstance(health, dict) else None,
+                "input_directory": health.get("input_directory") if isinstance(health, dict) else None,
+                "pipeline_busy": health.get("pipeline_busy") if isinstance(health, dict) else None,
+                "pipeline_pending_enqueues": health.get("pipeline_pending_enqueues")
+                if isinstance(health, dict)
+                else None,
+            },
+            "status_counts": counts,
+            "pipeline_status": pipeline,
+        }
+    )
+    return 0
+
+
+def wait_until_idle(args: argparse.Namespace) -> None:
+    deadline = time.monotonic() + args.wait_timeout
+    while True:
+        pipeline = request_json(
+            "GET",
+            args.base_url,
+            "/documents/pipeline_status",
+            api_key=args.api_key,
+            timeout=args.timeout,
+        )
+        busy = bool(pipeline.get("busy")) if isinstance(pipeline, dict) else False
+        pending = int(pipeline.get("pending_enqueues") or 0) if isinstance(pipeline, dict) else 0
+        latest = pipeline.get("latest_message", "") if isinstance(pipeline, dict) else ""
+        print(f"pipeline busy={busy} pending_enqueues={pending} latest={latest}")
+        if not busy and pending == 0:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"LightRAG pipeline did not become idle within {args.wait_timeout}s")
+        time.sleep(args.poll_interval)
+
+
+def add_common_api_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="LightRAG API base URL")
+    parser.add_argument("--api-key", default=None, help="Optional LightRAG API key query value")
+    parser.add_argument("--timeout", type=int, default=120, help="HTTP timeout seconds")
+    parser.add_argument("--wait", action="store_true", help="Poll pipeline status until idle")
+    parser.add_argument("--wait-timeout", type=int, default=1800, help="Max seconds to wait for idle")
+    parser.add_argument("--poll-interval", type=float, default=5.0, help="Pipeline polling interval seconds")
+
+
+def add_payload_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--index-dir", default="data_memory/index", help="Path to data_memory index artifacts")
+    parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="Where to write the generated payload")
+    parser.add_argument(
+        "--projection-mode",
+        choices=("publish", "poc"),
+        default="publish",
+        help="publish fails closed on the canonical publishable view; poc is an explicit limited fallback",
+    )
+    parser.add_argument(
+        "--poc-limit",
+        type=int,
+        default=None,
+        help="Optional positive PoC memory limit; omit to process all eligible memories",
+    )
+    parser.add_argument("--chunking-strategy", default="recursive_character", help="LightRAG chunking strategy")
+    parser.add_argument("--chunk-token-size", type=int, default=1000, help="LightRAG chunk token size")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    export_parser = subparsers.add_parser("export", help="Build LightRAG JSON payload only")
+    add_payload_args(export_parser)
+    export_parser.set_defaults(func=command_export)
+
+    import_parser = subparsers.add_parser("import", help="Import data_memory projection into LightRAG")
+    add_common_api_args(import_parser)
+    add_payload_args(import_parser)
+    import_parser.add_argument("--dry-run", action="store_true", help="Build payload without API import")
+    import_parser.add_argument("--skip-validate", action="store_true", help="Skip python -m rushia_memory validate")
+    import_parser.set_defaults(func=command_import)
+
+    reset_parser = subparsers.add_parser("reset", help="Clear all LightRAG documents/entities/relations")
+    add_common_api_args(reset_parser)
+    reset_parser.add_argument("--yes", action="store_true", help="Required for destructive reset")
+    reset_parser.add_argument("--clear-cache", action="store_true", help="Also clear LightRAG LLM cache")
+    reset_parser.set_defaults(func=command_reset)
+
+    refresh_parser = subparsers.add_parser("refresh", help="Reset LightRAG, then import data_memory projection")
+    add_common_api_args(refresh_parser)
+    add_payload_args(refresh_parser)
+    refresh_parser.add_argument("--yes", action="store_true", help="Required for destructive reset")
+    refresh_parser.add_argument("--clear-cache", action="store_true", help="Also clear LightRAG LLM cache")
+    refresh_parser.add_argument("--dry-run", action="store_true", help="Reset is skipped; only builds payload")
+    refresh_parser.add_argument("--skip-validate", action="store_true", help="Skip python -m rushia_memory validate")
+    refresh_parser.set_defaults(func=command_refresh)
+
+    status_parser = subparsers.add_parser("status", help="Show LightRAG health and document status")
+    add_common_api_args(status_parser)
+    status_parser.set_defaults(func=command_status)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except ProjectionBlocked as exc:
+        print(f"projection blocked: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

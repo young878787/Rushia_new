@@ -11,10 +11,13 @@ from rushia_memory.schemas.constants import (
     ARTIFACT_CONFLICT_QUEUE,
     ARTIFACT_ENTITY_INDEX,
     ARTIFACT_EVENT_INDEX,
+    ARTIFACT_GRAPH_MEMORY_PUBLISHABLE,
     ARTIFACT_GLOBAL_MEMORY_INDEX,
     ARTIFACT_HUMAN_REVIEW_LOG,
     ARTIFACT_KG_TRIPLES_PREVIEW,
     ARTIFACT_MERGE_DECISIONS,
+    ARTIFACT_PERSONA_MEMORY_CANDIDATES,
+    ARTIFACT_PERSONA_MEMORY_PUBLISHABLE,
     ARTIFACT_REVIEW_QUEUE,
     ENTITY_ALIAS_TO_ID,
     ENTITY_METADATA,
@@ -31,6 +34,9 @@ INDEX_FILENAMES = {
     "entity_index": "entity_index.json",
     "event_index": "event_index.json",
     "memory_index": "memory_index.json",
+    "graph_memory_publishable": "graph_memory_publishable.json",
+    "persona_memory_candidates": "persona_memory_candidates.json",
+    "persona_memory_publishable": "persona_memory_publishable.json",
     "kg_triples_preview": "kg_triples_preview.json",
     "merge_decisions": "merge_decisions.json",
     "conflict_queue": "conflict_queue.json",
@@ -43,10 +49,14 @@ def refresh_global_index_artifacts(
     *,
     memory_dir: str | Path = "data_memory",
     index_dir: str | Path = "data_memory/index",
+    translation_coverage_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     memory_paths = sorted(Path(memory_dir).rglob("*.memory.json"))
     memory_artifacts = [read_json(path) for path in memory_paths]
-    artifacts = build_global_index_artifacts(memory_artifacts)
+    artifacts = build_global_index_artifacts(
+        memory_artifacts,
+        translation_coverage_summary=translation_coverage_summary,
+    )
     output_dir = Path(index_dir)
     existing_review_log = _read_existing_human_review_log(output_dir / INDEX_FILENAMES["human_review_log"])
     if existing_review_log is not None:
@@ -56,24 +66,67 @@ def refresh_global_index_artifacts(
     return artifacts
 
 
-def build_global_index_artifacts(memory_artifacts: list[dict[str, Any]]) -> dict[str, Any]:
+def build_global_index_artifacts(
+    memory_artifacts: list[dict[str, Any]],
+    *,
+    translation_coverage_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     generated_at = now_taipei_iso()
     records = _collect_records(memory_artifacts)
     entity_index = _entity_index(records, generated_at)
     event_index = _event_index(records, generated_at)
-    memory_index, merge_decisions = _memory_index(records, generated_at)
     kg_triples = _kg_triples_preview(records, generated_at)
+    graph_quality_blockers = _graph_quality_blockers(
+        kg_triples["items"],
+        translation_coverage_summary=translation_coverage_summary,
+    )
+    memory_index, merge_decisions = _memory_index(
+        records,
+        generated_at,
+        graph_quality_blockers=graph_quality_blockers,
+    )
     conflicts = build_conflict_queue(kg_triples["items"])
-    review_items = build_review_queue(conflicts, memory_index["memory_index"])
+    review_queue = _queue_artifact(
+        ARTIFACT_REVIEW_QUEUE,
+        generated_at,
+        "items",
+        build_review_queue(conflicts, memory_index["memory_index"]),
+    )
+    graph_memory_publishable = _memory_view_artifact(
+        ARTIFACT_GRAPH_MEMORY_PUBLISHABLE,
+        generated_at,
+        [item for item in _dict_list(memory_index.get("memory_index")) if item.get("graph_publishable") is True],
+        extra=_graph_publish_view_metadata(
+            graph_quality_blockers,
+            translation_coverage_summary=translation_coverage_summary,
+        ),
+    )
+    persona_memory_candidates = _memory_view_artifact(
+        ARTIFACT_PERSONA_MEMORY_CANDIDATES,
+        generated_at,
+        _persona_memory_candidates(memory_index["memory_index"], review_queue["items"]),
+    )
+    persona_memory_publishable = _memory_view_artifact(
+        ARTIFACT_PERSONA_MEMORY_PUBLISHABLE,
+        generated_at,
+        [
+            item
+            for item in _dict_list(memory_index.get("memory_index"))
+            if item.get("persona_ready") is True and item.get("needs_review") is not True
+        ],
+    )
 
     return {
         "entity_index": entity_index,
         "event_index": event_index,
         "memory_index": memory_index,
+        "graph_memory_publishable": graph_memory_publishable,
+        "persona_memory_candidates": persona_memory_candidates,
+        "persona_memory_publishable": persona_memory_publishable,
         "kg_triples_preview": kg_triples,
         "merge_decisions": _queue_artifact(ARTIFACT_MERGE_DECISIONS, generated_at, "decisions", merge_decisions),
         "conflict_queue": _queue_artifact(ARTIFACT_CONFLICT_QUEUE, generated_at, "items", conflicts),
-        "review_queue": _queue_artifact(ARTIFACT_REVIEW_QUEUE, generated_at, "items", review_items),
+        "review_queue": review_queue,
         "human_review_log": build_human_review_log(),
     }
 
@@ -214,7 +267,12 @@ def _event_index(records: list[dict[str, Any]], generated_at: str) -> dict[str, 
     }
 
 
-def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _memory_index(
+    records: list[dict[str, Any]],
+    generated_at: str,
+    *,
+    graph_quality_blockers: list[str] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     grouped: dict[str, dict[str, Any]] = {}
     seen_memory_ids: set[str] = set()
     for record in records:
@@ -245,6 +303,9 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
                 "stability_levels": [],
                 "confidence_score": 0.0,
                 "graph_ready": False,
+                "graph_publishable": False,
+                "graph_publish_gate": "blocked_not_graph_ready",
+                "graph_publish_reasons": [],
                 "persona_ready": False,
                 "persona_gate": "blocked_single_source",
                 "persona_ready_reasons": [],
@@ -259,7 +320,7 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
         _append_unique(group["support_levels"], item.get("support_level"))
         _append_unique(group["stability_levels"], _stability_level(item))
         group["confidence_score"] = max(group["confidence_score"], _confidence(item.get("confidence_score")))
-        group["graph_ready"] = bool(group["graph_ready"] or item.get("graph_ready", False) or _is_graph_ready_candidate(item))
+        group["graph_ready"] = bool(group["graph_ready"] or _is_graph_ready_candidate(item))
         group["needs_review"] = bool(group["needs_review"] or item.get("needs_review", False))
         summary = str(item.get("summary_zh_tw") or "").strip()
         _append_unique(group["summaries_zh_tw"], summary)
@@ -279,6 +340,10 @@ def _memory_index(records: list[dict[str, Any]], generated_at: str) -> tuple[dic
     for index, group in enumerate(sorted(grouped.values(), key=lambda item: item["canonical_memory_id"]), start=1):
         group["source_count"] = len(group["source_paths"])
         group["latest_source_path"] = group["source_paths"][-1] if group["source_paths"] else None
+        graph_publish_gate = _graph_publish_gate(group, graph_quality_blockers=graph_quality_blockers or [])
+        group["graph_publishable"] = graph_publish_gate["ready"]
+        group["graph_publish_gate"] = graph_publish_gate["status"]
+        group["graph_publish_reasons"] = graph_publish_gate["reasons"]
         persona_gate = _persona_gate(group)
         group["persona_ready"] = persona_gate["ready"]
         group["persona_gate"] = persona_gate["status"]
@@ -331,7 +396,7 @@ def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dic
             skipped.append(_skipped_atomic_note(record, item, note_id, "missing_required_kg_field", missing_fields))
             continue
 
-        predicate = _normalize_relation(predicate_raw)
+        predicate = _normalize_relation(predicate_raw, object_value=object_value)
         relation_type = _relation_type(predicate_raw)
         object_entity_id = _object_entity_id(object_value, subject=subject)
         if not predicate:
@@ -372,13 +437,63 @@ def _kg_triples_preview(records: list[dict[str, Any]], generated_at: str) -> dic
     }
 
 
-def _queue_artifact(artifact_type: str, generated_at: str, item_key: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+def _queue_artifact(
+    artifact_type: str, generated_at: str, item_key: str, items: list[dict[str, Any]]
+) -> dict[str, Any]:
     return {
         "schema_version": SCHEMA_VERSION,
         "artifact_type": artifact_type,
         "generated_at": generated_at,
         item_key: items,
     }
+
+
+def _memory_view_artifact(
+    artifact_type: str,
+    generated_at: str,
+    items: list[dict[str, Any]],
+    *,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cloned_items = [dict(item) for item in items if isinstance(item, dict)]
+    artifact = {
+        "schema_version": SCHEMA_VERSION,
+        "artifact_type": artifact_type,
+        "generated_at": generated_at,
+        "source_artifact_type": ARTIFACT_GLOBAL_MEMORY_INDEX,
+        "item_count": len(cloned_items),
+        "items": cloned_items,
+    }
+    if extra:
+        artifact.update(extra)
+    return artifact
+
+
+def _graph_publish_view_metadata(
+    graph_quality_blockers: list[str],
+    *,
+    translation_coverage_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    metadata: dict[str, Any] = {"graph_quality_blockers": graph_quality_blockers}
+    if translation_coverage_summary is not None:
+        metadata["translation_coverage_summary"] = dict(translation_coverage_summary)
+    return metadata
+
+
+def _persona_memory_candidates(
+    memory_index: list[dict[str, Any]],
+    review_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    candidate_ids = {
+        str(item.get("target_id") or "").strip()
+        for item in review_items
+        if item.get("target_type") == "memory" and str(item.get("target_id") or "").strip()
+    }
+    return [
+        dict(item)
+        for item in _dict_list(memory_index)
+        if str(item.get("canonical_memory_id") or "").strip() in candidate_ids
+    ]
 
 
 def _skipped_atomic_note(
@@ -399,11 +514,7 @@ def _skipped_atomic_note(
 
 def _skipped_atomic_notes_summary(skipped: list[dict[str, Any]]) -> dict[str, Any]:
     reason_counts = Counter(str(item.get("reason") or "unknown") for item in skipped)
-    missing_field_counts = Counter(
-        field
-        for item in skipped
-        for field in item.get("missing_fields", [])
-    )
+    missing_field_counts = Counter(field for item in skipped for field in item.get("missing_fields", []))
     return {
         "count": len(skipped),
         "reason_counts": dict(sorted(reason_counts.items())),
@@ -536,11 +647,25 @@ def _object_entity_id(value: Any, *, subject: Any = None) -> str:
     return next(iter(matches)) if len(matches) == 1 else ""
 
 
-def _normalize_relation(value: Any) -> str:
+def _normalize_relation(value: Any, *, object_value: Any = None) -> str:
     text = _norm_key(value)
     if not text:
         return ""
-    return RELATION_PREDICATE_ALIASES.get(text) or RELATION_PREDICATE_ALIASES.get(text.casefold()) or text
+    relation = RELATION_PREDICATE_ALIASES.get(text) or RELATION_PREDICATE_ALIASES.get(text.casefold()) or text
+    if relation == "preference":
+        return _preference_predicate_subtype(object_value)
+    return relation
+
+
+def _preference_predicate_subtype(object_value: Any) -> str:
+    text = _norm_key(object_value)
+    if any(token in text for token in ("恐怖遊戲", "遊戲")):
+        return "game_preference"
+    if any(token in text for token in ("re:", "re：", "獵人", "蟻王篇", "作品", "動漫")):
+        return "work_preference"
+    if any(token in text for token in ("味噌湯", "漢堡排", "咖哩", "料理", "食物", "食品", "ice cream", "curry")):
+        return "food_preference"
+    return "preference"
 
 
 def _relation_type(value: Any) -> str:
@@ -577,6 +702,61 @@ def _is_graph_ready_candidate(item: dict[str, Any]) -> bool:
     if _confidence(item.get("confidence_score")) < 0.75:
         return False
     return _stability_level(item) == "stable"
+
+
+def _graph_quality_blockers(
+    kg_triples: list[dict[str, Any]],
+    *,
+    translation_coverage_summary: dict[str, Any] | None = None,
+) -> list[str]:
+    blockers: list[str] = []
+    if int((translation_coverage_summary or {}).get("non_ok_segment_count") or 0) > 0:
+        blockers.append("translation_coverage_loss")
+    if not kg_triples:
+        blockers.append("empty_kg_triples")
+        return blockers
+    total = len(kg_triples)
+    related_to_count = sum(1 for item in kg_triples if item.get("relation_type") == "related_to")
+    unknown_predicate_count = sum(
+        1
+        for item in kg_triples
+        if item.get("relation_type") == "related_to"
+        and str(item.get("predicate_raw") or item.get("predicate") or "").strip()
+        and str(item.get("predicate_raw") or item.get("predicate") or "").strip() != "related_to"
+    )
+    object_entity_link_count = sum(1 for item in kg_triples if item.get("object_entity_id"))
+    if related_to_count / total > 0.2:
+        blockers.append("high_related_to_ratio")
+    if unknown_predicate_count > 0:
+        blockers.append("unknown_relation_predicates")
+    if object_entity_link_count / total < 0.2:
+        blockers.append("low_object_entity_link_ratio")
+    return blockers
+
+
+def _graph_publish_gate(item: dict[str, Any], *, graph_quality_blockers: list[str] | None = None) -> dict[str, Any]:
+    reasons: list[str] = []
+    if item.get("graph_ready") is not True:
+        reasons.append("not_graph_ready")
+    if item.get("needs_review") is True:
+        reasons.append("needs_review")
+    if int(item.get("source_count") or 0) < 2:
+        stability_levels = set(item.get("stability_levels") or [])
+        if item.get("related_event_ids") or "event_scoped" in stability_levels:
+            reasons.append("single_source_event_scoped")
+    for reason in graph_quality_blockers or []:
+        _append_unique(reasons, reason)
+    if reasons:
+        return {
+            "ready": False,
+            "status": f"blocked_{reasons[0]}",
+            "reasons": reasons,
+        }
+    return {
+        "ready": True,
+        "status": "ready_graph_publishable",
+        "reasons": ["graph_ready", "review_clear"],
+    }
 
 
 def _is_persona_ready_memory(item: dict[str, Any]) -> bool:

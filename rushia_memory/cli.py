@@ -277,7 +277,12 @@ def run_translation_memory_sample(
                 },
             )
 
-    index_artifacts = refresh_global_index_artifacts(memory_dir=memory_dir, index_dir=index_dir)
+    coverage_summary = _translation_coverage_summary(outputs)
+    index_artifacts = refresh_global_index_artifacts(
+        memory_dir=memory_dir,
+        index_dir=index_dir,
+        translation_coverage_summary=coverage_summary,
+    )
     review_highlights = write_review_highlights(
         index_artifacts["conflict_queue"],
         index_artifacts["human_review_log"],
@@ -292,21 +297,42 @@ def run_translation_memory_sample(
     write_json(retry_candidates_path, retry_candidates)
     overall_status = _overall_status(outputs, dry_run=dry_run)
     memory_index_items = index_artifacts["memory_index"]["memory_index"]
+    graph_publishable_items = index_artifacts["graph_memory_publishable"]["items"]
+    persona_candidate_items = index_artifacts["persona_memory_candidates"]["items"]
+    persona_publishable_items = index_artifacts["persona_memory_publishable"]["items"]
     kg_triples_items = index_artifacts["kg_triples_preview"]["items"]
     skipped_atomic_notes = index_artifacts["kg_triples_preview"].get("skipped_atomic_notes") or {}
+    translation_status_counts = _aggregate_translation_status_counts(outputs)
+    relation_quality = _relation_quality_summary(kg_triples_items)
+    review_items = index_artifacts["review_queue"]["items"]
+    human_review_items = index_artifacts["human_review_log"]["items"]
     index_summary = {
         "entity_count": len(index_artifacts["entity_index"]["entities"]),
         "event_count": len(index_artifacts["event_index"]["event_index"]),
         "memory_count": len(memory_index_items),
         "graph_ready_memory_count": sum(1 for item in memory_index_items if item.get("graph_ready") is True),
+        "graph_publishable_count": len(graph_publishable_items),
+        "persona_candidate_count": len(persona_candidate_items),
         "persona_ready_memory_count": sum(1 for item in memory_index_items if item.get("persona_ready") is True),
+        "persona_publishable_count": len(persona_publishable_items),
         "kg_triple_count": len(kg_triples_items),
+        "related_to_count": relation_quality["related_to_count"],
+        "related_to_ratio": relation_quality["related_to_ratio"],
+        "unknown_predicate_count": relation_quality["unknown_predicate_count"],
+        "object_entity_link_count": relation_quality["object_entity_link_count"],
+        "object_entity_link_ratio": relation_quality["object_entity_link_ratio"],
         "skipped_atomic_note_count": int(skipped_atomic_notes.get("count") or 0),
         "conflict_count": len(index_artifacts["conflict_queue"]["items"]),
-        "review_count": len(index_artifacts["review_queue"]["items"]),
+        "review_count": len(review_items),
+        "pending_review_count": sum(1 for item in review_items if item.get("review_status") == "pending"),
+        "human_review_decision_count": len(human_review_items),
         "review_highlight_count": len(review_highlights["items"]),
         "llm_diagnostic_count": llm_diagnostic_count,
         "retry_candidate_count": len(retry_candidates["items"]),
+        "translation_status_counts": translation_status_counts,
+        "non_ok_segment_count": coverage_summary["non_ok_segment_count"],
+        "memory_coverage_loss_reasons": coverage_summary["memory_coverage_loss_reasons"],
+        "source_files_with_translation_gaps": coverage_summary["source_files_with_translation_gaps"],
     }
     ready_for_downstream = _report_ready_for_downstream(outputs, dry_run=dry_run)
     retry_recommended = any(output.get("retry_recommended") is True for output in outputs)
@@ -333,8 +359,7 @@ def run_translation_memory_sample(
         "review_highlights_md_path": str(review_highlights_md_path),
         "context_pack_path": str(Path(index_dir) / "wiki_context_pack.json"),
         "index_artifact_paths": {
-            key: str(Path(index_dir) / filename)
-            for key, filename in sorted(INDEX_FILENAMES.items())
+            key: str(Path(index_dir) / filename) for key, filename in sorted(INDEX_FILENAMES.items())
         },
         "summary": manifest["summary"],
         "index_summary": index_summary,
@@ -444,6 +469,61 @@ def _status_counts(segments: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def _aggregate_translation_status_counts(outputs: list[dict[str, Any]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for output in outputs:
+        for status, count in (output.get("translation_status_counts") or {}).items():
+            key = str(status or "missing")
+            counts[key] = counts.get(key, 0) + int(count or 0)
+    return dict(sorted(counts.items()))
+
+
+def _translation_coverage_summary(outputs: list[dict[str, Any]]) -> dict[str, Any]:
+    reason_counts: dict[str, int] = {}
+    source_paths: list[str] = []
+    non_ok_count = 0
+    for output in outputs:
+        status_counts = output.get("translation_status_counts") or {}
+        source_has_gap = False
+        for status, count in status_counts.items():
+            status_key = str(status or "missing")
+            count_value = int(count or 0)
+            if status_key == "ok" or count_value <= 0:
+                continue
+            non_ok_count += count_value
+            reason_counts[status_key] = reason_counts.get(status_key, 0) + count_value
+            source_has_gap = True
+        if source_has_gap:
+            source_path = str(output.get("source_path") or "").strip()
+            if source_path and source_path not in source_paths:
+                source_paths.append(source_path)
+    return {
+        "non_ok_segment_count": non_ok_count,
+        "memory_coverage_loss_reasons": dict(sorted(reason_counts.items())),
+        "source_files_with_translation_gaps": source_paths,
+    }
+
+
+def _relation_quality_summary(kg_triples: list[dict[str, Any]]) -> dict[str, Any]:
+    total = len(kg_triples)
+    related_to_count = sum(1 for item in kg_triples if item.get("relation_type") == "related_to")
+    unknown_predicate_count = sum(
+        1
+        for item in kg_triples
+        if item.get("relation_type") == "related_to"
+        and str(item.get("predicate_raw") or item.get("predicate") or "").strip()
+        and str(item.get("predicate_raw") or item.get("predicate") or "").strip() != "related_to"
+    )
+    linked_count = sum(1 for item in kg_triples if item.get("object_entity_id"))
+    return {
+        "related_to_count": related_to_count,
+        "related_to_ratio": round(related_to_count / total, 4) if total else 0.0,
+        "unknown_predicate_count": unknown_predicate_count,
+        "object_entity_link_count": linked_count,
+        "object_entity_link_ratio": round(linked_count / total, 4) if total else 0.0,
+    }
+
+
 def _overall_status(outputs: list[dict[str, Any]], *, dry_run: bool) -> str:
     if dry_run:
         return "dry_run_ready"
@@ -500,10 +580,32 @@ def _semantic_readiness(
         graph_reasons.append("empty_kg_triples")
     if int(index_summary.get("entity_count") or 0) <= 0:
         graph_reasons.append("empty_entity_index")
+    if int(index_summary.get("graph_publishable_count") or 0) <= 0:
+        graph_reasons.append("empty_graph_publishable_memory")
+    if float(index_summary.get("related_to_ratio") or 0.0) > 0.2:
+        graph_reasons.append("high_related_to_ratio")
+    if int(index_summary.get("unknown_predicate_count") or 0) > 0:
+        graph_reasons.append("unknown_relation_predicates")
+    if (
+        int(index_summary.get("kg_triple_count") or 0) > 0
+        and float(index_summary.get("object_entity_link_ratio") or 0.0) < 0.2
+    ):
+        graph_reasons.append("low_object_entity_link_ratio")
+    if int(index_summary.get("non_ok_segment_count") or 0) > 0:
+        graph_reasons.append("translation_coverage_loss")
 
     persona_reasons = list(graph_reasons)
+    if int(index_summary.get("pending_review_count") or 0) > 0:
+        persona_reasons.append("pending_review_queue")
+    if (
+        int(index_summary.get("persona_candidate_count") or 0) > 0
+        and int(index_summary.get("human_review_decision_count") or 0) <= 0
+    ):
+        persona_reasons.append("empty_human_review_log")
     if int(index_summary.get("persona_ready_memory_count") or 0) <= 0:
         persona_reasons.append("empty_persona_ready_memory")
+    if int(index_summary.get("persona_publishable_count") or 0) <= 0:
+        persona_reasons.append("empty_persona_publishable_memory")
 
     return {
         "graph_rag_ready": not graph_reasons,
@@ -799,10 +901,7 @@ def _resolve_existing_run_dir(log_root: str | Path, run_id: str | None) -> Path:
     if not root.exists():
         raise FileNotFoundError(f"找不到 translation memory logs：{root}")
 
-    candidates = [
-        path for path in root.iterdir()
-        if path.is_dir() and (path / DEFAULT_REPORT_FILENAME).exists()
-    ]
+    candidates = [path for path in root.iterdir() if path.is_dir() and (path / DEFAULT_REPORT_FILENAME).exists()]
     if not candidates:
         raise FileNotFoundError(f"找不到任何 translation memory report：{root}")
     return max(candidates, key=lambda path: path.stat().st_mtime)

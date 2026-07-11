@@ -85,11 +85,7 @@ def build_conflict_queue(triples: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "predicate": predicate,
                 "candidates": objects,
                 "evidence_note_ids": sorted(
-                    {
-                        str(claim.get("note_id"))
-                        for claim in claims
-                        if str(claim.get("note_id") or "").strip()
-                    }
+                    {str(claim.get("note_id")) for claim in claims if str(claim.get("note_id") or "").strip()}
                 ),
                 "preserved_claims": preserved_claims,
                 "resolver": "deterministic",

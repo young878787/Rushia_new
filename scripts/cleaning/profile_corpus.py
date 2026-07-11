@@ -3,6 +3,7 @@
 讀 raw 檔,統計 segments/text 結構、格式分佈、詞彙對照表覆蓋率、ASR 誤辨命中,
 只輸出 profile JSON 至 stdout,絕不寫入 data/。
 """
+
 from __future__ import annotations
 
 import json
@@ -116,10 +117,13 @@ def profile_file(path: Path) -> dict[str, Any]:
 def main() -> int:
     vocab = load_vocab()
     asr_map = build_asr_error_map(vocab)
-    ASR_ERROR_RULES.extend({"wrong": k, "right": v, "zh": z} for k, v, z in [
-        (k, v, next((x["zh"] for x in vocab if x["ja"].split("（")[0].split("(")[0].strip() == v), ""))
-        for k, v in asr_map.items()
-    ])
+    ASR_ERROR_RULES.extend(
+        {"wrong": k, "right": v, "zh": z}
+        for k, v, z in [
+            (k, v, next((x["zh"] for x in vocab if x["ja"].split("（")[0].split("(")[0].strip() == v), ""))
+            for k, v in asr_map.items()
+        ]
+    )
 
     files = sorted(DATA_ROOT.rglob("*.json"))
     if not files:
@@ -150,8 +154,14 @@ def main() -> int:
         ja = v.get("ja", "").split("（")[0].split("(")[0].strip()
         if not ja:
             continue
-        vocab_hits.append({"ja": v["ja"], "zh": v.get("zh", ""), "count": all_text.count(ja),
-                           "is_asr_error": "ASR誤辨" in v.get("zh", "")})
+        vocab_hits.append(
+            {
+                "ja": v["ja"],
+                "zh": v.get("zh", ""),
+                "count": all_text.count(ja),
+                "is_asr_error": "ASR誤辨" in v.get("zh", ""),
+            }
+        )
     vocab_hits.sort(key=lambda x: -x["count"])
 
     report = {

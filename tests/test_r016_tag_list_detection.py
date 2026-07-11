@@ -6,6 +6,7 @@
 - 保護條件（r00x_hits < 3 → 不觸發）
 - 保護條件（len(cleaned) < 100 → 不觸發）
 """
+
 import unittest
 
 
@@ -15,9 +16,13 @@ from scripts.cleaning.run_cleaning import detect_status_and_clean
 def _make_asr_rules() -> list[dict]:
     """模擬 R001-R008 規則（type=asr_error，wrong_ja/right_ja 配對）。"""
     return [
-        {"rule_id": f"R{i:03d}", "type": "asr_error",
-         "wrong_ja": f"WRONG_{i:02d}", "right_ja": f"right_{i:02d}",
-         "auto_apply": True}
+        {
+            "rule_id": f"R{i:03d}",
+            "type": "asr_error",
+            "wrong_ja": f"WRONG_{i:02d}",
+            "right_ja": f"right_{i:02d}",
+            "auto_apply": True,
+        }
         for i in range(1, 9)
     ]
 

@@ -119,7 +119,10 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         )
 
     def test_translation_client_requires_shared_opencode_key(self) -> None:
-        with patch("rushia_memory.translation.opencode.load_dotenv", lambda: None), patch.dict(os.environ, {}, clear=True):
+        with (
+            patch("rushia_memory.translation.opencode.load_dotenv", lambda: None),
+            patch.dict(os.environ, {}, clear=True),
+        ):
             with self.assertRaisesRegex(ValueError, "OPENCODE_GO_API_KEY"):
                 create_client_from_env()
 

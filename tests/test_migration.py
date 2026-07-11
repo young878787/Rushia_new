@@ -27,27 +27,34 @@ class MigrationTests(unittest.TestCase):
             wav_path.write_bytes(b"")
             legacy_output_path.write_text('{"segments": []}', encoding="utf-8")
             legacy_partial_path.write_text(
-                json.dumps({
-                    "chunk_index": 0,
-                    "start_seconds": 0.0,
-                    "end_seconds": 1.0,
-                    "text": "hello",
-                    "failed": False,
-                    "punctuation_failed": False,
-                }) + "\n",
+                json.dumps(
+                    {
+                        "chunk_index": 0,
+                        "start_seconds": 0.0,
+                        "end_seconds": 1.0,
+                        "text": "hello",
+                        "failed": False,
+                        "punctuation_failed": False,
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
             report_path.write_text(
-                json.dumps({
-                    "audio_files": [
-                        {
-                            "audio_path": str(wav_path),
-                            "output_path": str(legacy_output_path),
-                            "partial_path": str(legacy_partial_path),
-                            "errors": {"asr_failed_chunks": []},
-                        }
-                    ]
-                }, ensure_ascii=False, indent=2),
+                json.dumps(
+                    {
+                        "audio_files": [
+                            {
+                                "audio_path": str(wav_path),
+                                "output_path": str(legacy_output_path),
+                                "partial_path": str(legacy_partial_path),
+                                "errors": {"asr_failed_chunks": []},
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
 
@@ -93,36 +100,42 @@ class MigrationTests(unittest.TestCase):
             run_dir.mkdir(parents=True, exist_ok=True)
             wav_path.write_bytes(b"")
             output_path.write_text(
-                json.dumps({
-                    "segments": [
-                        {
-                            "timestamp": {"start": "00:00:00.000", "end": "00:00:01.000"},
-                            "text": "",
-                            "punctuation_failed": False,
-                        },
-                        {
-                            "timestamp": {"start": "00:00:01.000", "end": "00:00:02.000"},
-                            "text": "ok",
-                            "punctuation_failed": True,
-                        },
-                    ]
-                }, ensure_ascii=False, indent=2),
+                json.dumps(
+                    {
+                        "segments": [
+                            {
+                                "timestamp": {"start": "00:00:00.000", "end": "00:00:01.000"},
+                                "text": "",
+                                "punctuation_failed": False,
+                            },
+                            {
+                                "timestamp": {"start": "00:00:01.000", "end": "00:00:02.000"},
+                                "text": "ok",
+                                "punctuation_failed": True,
+                            },
+                        ]
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
             report_path.write_text(
-                json.dumps({
-                    "audio_files": [
-                        {
-                            "audio_path": str(wav_path),
-                            "output_path": str(output_path),
-                            "errors": {
-                                "asr_failed_chunks": [
-                                    {"chunk_index": 0, "time": "00:00:00.000-00:00:01.000"}
-                                ]
-                            },
-                        }
-                    ]
-                }, ensure_ascii=False, indent=2),
+                json.dumps(
+                    {
+                        "audio_files": [
+                            {
+                                "audio_path": str(wav_path),
+                                "output_path": str(output_path),
+                                "errors": {
+                                    "asr_failed_chunks": [{"chunk_index": 0, "time": "00:00:00.000-00:00:01.000"}]
+                                },
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
 
@@ -135,10 +148,7 @@ class MigrationTests(unittest.TestCase):
 
             self.assertEqual(summary["chunk_logs_synthesized"], 1)
             chunk_log_path = run_dir / "a" / "chunk_results.jsonl"
-            rows = [
-                json.loads(line)
-                for line in chunk_log_path.read_text(encoding="utf-8").splitlines()
-            ]
+            rows = [json.loads(line) for line in chunk_log_path.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(rows[0]["chunk_index"], 0)
             self.assertTrue(rows[0]["failed"])
             self.assertEqual(rows[1]["text"], "ok")

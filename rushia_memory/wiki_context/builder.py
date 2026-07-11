@@ -189,7 +189,5 @@ def build_wiki_context_pack(
         "known_trait_triples": _known_trait_triples(known_traits),
         "known_relationship_texts": known_relationship_texts,
         "known_relationships": known_relationships,
-        "asr_corrections": [
-            item for item in glossary if (item.get("metadata") or {}).get("asr_correction") is True
-        ],
+        "asr_corrections": [item for item in glossary if (item.get("metadata") or {}).get("asr_correction") is True],
     }

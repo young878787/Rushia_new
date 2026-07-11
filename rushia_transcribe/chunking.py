@@ -19,11 +19,7 @@ def filter_short_segments(
     """過濾 VAD 邊界產生的極短碎段，避免送入 ASR 造成無效失敗。"""
     if min_duration <= 0:
         return list(segments)
-    return [
-        seg
-        for seg in segments
-        if float(seg["end"]) - float(seg["start"]) >= min_duration
-    ]
+    return [seg for seg in segments if float(seg["end"]) - float(seg["start"]) >= min_duration]
 
 
 def merge_segments_to_chunks(
@@ -53,11 +49,7 @@ def merge_segments_to_chunks(
     def _flush_current() -> None:
         """將目前累積的 chunk 寫入結果。"""
         nonlocal current_start, current_end
-        if (
-            current_start is not None
-            and current_end is not None
-            and current_end > current_start
-        ):
+        if current_start is not None and current_end is not None and current_end > current_start:
             chunks.append({"start": current_start, "end": current_end})
         current_start = None
         current_end = None

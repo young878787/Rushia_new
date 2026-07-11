@@ -90,26 +90,15 @@ class BatchRunLog:
             "total_audio": total,
             "success": success,
             "failed": total - success,
-            "asr_failed_chunks": sum(
-                int(item.get("summary", {}).get("asr_failed", 0))
-                for item in self.audio_files
-            ),
+            "asr_failed_chunks": sum(int(item.get("summary", {}).get("asr_failed", 0)) for item in self.audio_files),
             "punctuation_failed_chunks": sum(
-                int(item.get("summary", {}).get("punctuation_failed", 0))
-                for item in self.audio_files
+                int(item.get("summary", {}).get("punctuation_failed", 0)) for item in self.audio_files
             ),
-            "format_errors": sum(
-                int(item.get("summary", {}).get("format_errors", 0))
-                for item in self.audio_files
-            ),
+            "format_errors": sum(int(item.get("summary", {}).get("format_errors", 0)) for item in self.audio_files),
             "verification_warnings": sum(
-                int(item.get("summary", {}).get("verification_warnings", 0))
-                for item in self.audio_files
+                int(item.get("summary", {}).get("verification_warnings", 0)) for item in self.audio_files
             ),
-            "pipeline_errors": sum(
-                int(item.get("summary", {}).get("pipeline_errors", 0))
-                for item in self.audio_files
-            ),
+            "pipeline_errors": sum(int(item.get("summary", {}).get("pipeline_errors", 0)) for item in self.audio_files),
         }
 
     def flush(self) -> None:
