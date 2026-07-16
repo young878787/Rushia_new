@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -18,9 +19,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from rushia_memory.schemas.constants import ENTITY_ALIAS_TO_ID, ENTITY_METADATA
+
 
 DEFAULT_BASE_URL = "http://127.0.0.1:9621"
 DEFAULT_OUTPUT = Path("reports/lightrag_import/memory_docs_payload.json")
+RUSHIA_ENTITY_ID = "uruha_rushia"
+RUSHIA_CANONICAL_DISPLAY_NAME = str(ENTITY_METADATA[RUSHIA_ENTITY_ID]["display_name_zh"])
+RUSHIA_DISPLAY_ALIASES = tuple(
+    sorted(
+        (alias for alias, entity_id in ENTITY_ALIAS_TO_ID.items() if entity_id == RUSHIA_ENTITY_ID),
+        key=len,
+        reverse=True,
+    )
+)
+RUSHIA_ALIAS_PATTERN = re.compile("|".join(re.escape(alias) for alias in RUSHIA_DISPLAY_ALIASES))
 
 
 class ProjectionBlocked(RuntimeError):
@@ -64,7 +77,11 @@ def _has_evidence(item: dict[str, Any]) -> bool:
 def _memory_text(item: dict[str, Any]) -> str:
     title = str(item.get("title") or "").strip()
     summary = str(item.get("summary_zh_tw") or item.get("summary") or "").strip()
-    return "\n".join(part for part in (title, summary) if part)
+    return _canonicalize_projection_text("\n".join(part for part in (title, summary) if part))
+
+
+def _canonicalize_projection_text(text: str) -> str:
+    return RUSHIA_ALIAS_PATTERN.sub(RUSHIA_CANONICAL_DISPLAY_NAME, text)
 
 
 def _supporting_documents(index_dir: Path) -> tuple[list[tuple[str, str, str]], int]:
@@ -77,7 +94,7 @@ def _supporting_documents(index_dir: Path) -> tuple[list[tuple[str, str, str]], 
         if item.get("needs_review") is True:
             continue
         triple_id = str(item.get("triple_id") or "").strip()
-        claim = str(item.get("claim_zh_tw") or "").strip()
+        claim = _canonicalize_projection_text(str(item.get("claim_zh_tw") or "").strip())
         if triple_id and claim:
             documents.append(("triple", claim, f"data://triple/{triple_id}"))
 
@@ -88,11 +105,9 @@ def _supporting_documents(index_dir: Path) -> tuple[list[tuple[str, str, str]], 
     for item in entity_items:
         entity_id = str(item.get("entity_id") or item.get("canonical_entity_id") or "").strip()
         display_name = str(
-            item.get("display_name_zh")
-            or item.get("display_name")
-            or item.get("display_name_ja")
-            or ""
+            item.get("display_name_zh") or item.get("display_name") or item.get("display_name_ja") or ""
         ).strip()
+        display_name = _canonicalize_projection_text(display_name)
         if entity_id and display_name:
             documents.append(("entity", display_name, f"data://entity/{entity_id}"))
 

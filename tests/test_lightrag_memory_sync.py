@@ -177,7 +177,21 @@ class LightRagMemorySyncTests(unittest.TestCase):
 
         self.assertEqual(projection.summary["selected"], 1)
         self.assertEqual(projection.payload["file_sources"], ["data://memory/memory-ready"])
+        self.assertEqual(
+            projection.payload["texts"][0],
+            "潤羽露西亞的音樂偏好\n潤羽露西亞喜歡沉穩的曲子。",
+        )
         self.assertNotIn("直播.json", projection.payload["texts"][0])
+
+    def test_projection_canonicalizes_rushia_display_aliases_only(self) -> None:
+        text = "露西亞、潤羽露西婭、潤羽るしあ、るしあ與寶鐘瑪琳"
+
+        normalized = sync._canonicalize_projection_text(text)
+
+        self.assertEqual(
+            normalized,
+            "潤羽露西亞、潤羽露西亞、潤羽露西亞、潤羽露西亞與寶鐘瑪琳",
+        )
 
     def test_poc_projection_without_limit_selects_all_eligible_memories(self) -> None:
         with TemporaryDirectory() as temp_dir:
