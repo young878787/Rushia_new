@@ -61862,3 +61862,131 @@ Request URL: https://chatapi.ntubimdbirc.tw/v1/chat/completions
 2026-07-16 18:49:47,237 - lightrag - INFO - In memory DB persist to disk
 2026-07-16 18:49:47,238 - lightrag - INFO - Completed processing file 126/128: memory-7dc8b68ca4b9
 2026-07-16 18:49:47,239 - lightrag - INFO - Enqueued document processing pipeline stopped
+2026-07-16 22:08:10,382 - uvicorn.access - INFO - 127.0.0.1:7948 - "GET /graph/label/popular?limit=300 HTTP/1.1" 200
+2026-07-16 22:08:11,522 - lightrag - INFO - [] Subgraph query successful | Node count: 199 | Edge count: 271
+2026-07-16 22:08:11,537 - uvicorn.access - INFO - 127.0.0.1:7948 - "GET /graphs?label=%E6%BD%A4%E7%BE%BD%E9%9C%B2%E8%A5%BF%E4%BA%9E&max_depth=3&max_nodes=1000 HTTP/1.1" 200
+2026-07-17 20:29:20,568 - lightrag - INFO - OpenAI LLM Options: {}
+2026-07-17 20:29:21,541 - lightrag - INFO - Embedding config: binding=openai model=text-embedding-qwen3-embedding-4b embedding_dim=2560 max_token_size=8192
+2026-07-17 20:29:21,541 - lightrag - INFO - Send embedding dimension: False by env var (dimensions=2560, has_param=True, binding=openai)
+2026-07-17 20:29:21,541 - lightrag - INFO - Embedding max_token_size: 8192 (from openai provider default)
+2026-07-17 20:29:21,541 - lightrag - INFO - Reranking is disabled
+2026-07-17 20:29:22,376 - lightrag - INFO - [] Loaded graph from D:\Rushia_new\rag_storage\graph_chunk_entity_relation.graphml with 210 nodes, 274 edges
+2026-07-17 20:29:22,515 - lightrag - INFO - Role LLM Configuration (initialized):
+2026-07-17 20:29:22,516 - lightrag - INFO -  - extract: openai/Gemma4-31B, host=https://chatapi.ntubimdbirc.tw/v1, max_async=10, timeout=240
+2026-07-17 20:29:22,516 - lightrag - INFO -  - keyword: openai/Gemma4-31B, host=https://chatapi.ntubimdbirc.tw/v1, max_async=10, timeout=240
+2026-07-17 20:29:22,516 - lightrag - INFO -  - query: openai/Gemma4-31B, host=https://chatapi.ntubimdbirc.tw/v1, max_async=10, timeout=240
+2026-07-17 20:29:22,516 - lightrag - INFO -  - vlm: openai/Gemma4-31B, host=https://chatapi.ntubimdbirc.tw/v1, max_async=10, timeout=240
+2026-07-17 20:29:22,516 - lightrag - INFO - Role LLM Option:
+2026-07-17 20:29:22,517 - lightrag - INFO -  - extract: OpenAI {}
+2026-07-17 20:29:22,517 - lightrag - INFO -  - keyword: OpenAI {}
+2026-07-17 20:29:22,517 - lightrag - INFO -  - query: OpenAI {}
+2026-07-17 20:29:22,517 - lightrag - INFO -  - vlm: OpenAI {}
+2026-07-17 20:29:22,573 - lightrag - INFO - WebUI assets mounted at /webui
+2026-07-17 20:29:22,658 - uvicorn.error - INFO - Started server process [36808]
+2026-07-17 20:29:22,658 - uvicorn.error - INFO - Waiting for application startup.
+2026-07-17 20:29:22,668 - lightrag - INFO - [] Process 36808 KV load full_docs with 128 records
+2026-07-17 20:29:22,678 - lightrag - INFO - [] Process 36808 KV load text_chunks with 128 records
+2026-07-17 20:29:22,687 - lightrag - INFO - [] Process 36808 KV load full_entities with 128 records
+2026-07-17 20:29:22,700 - lightrag - INFO - [] Process 36808 KV load full_relations with 123 records
+2026-07-17 20:29:22,709 - lightrag - INFO - [] Process 36808 KV load entity_chunks with 210 records
+2026-07-17 20:29:22,720 - lightrag - INFO - [] Process 36808 KV load relation_chunks with 274 records
+2026-07-17 20:29:22,756 - lightrag - INFO - [] Process 36808 KV load llm_response_cache with 287 records
+2026-07-17 20:29:22,767 - lightrag - INFO - [] Process 36808 doc status load doc_status with 128 records
+2026-07-17 20:29:22,768 - uvicorn.error - INFO - Application startup complete.
+2026-07-17 20:29:22,770 - uvicorn.error - INFO - Uvicorn running on http://127.0.0.1:9621 (Press CTRL+C to quit)
+2026-07-17 20:29:32,731 - uvicorn.access - INFO - 127.0.0.1:2425 - "GET /webui/assets/index-DnPVhc7x.js HTTP/1.1" 200
+2026-07-17 20:29:32,732 - uvicorn.access - INFO - 127.0.0.1:2426 - "GET /webui/assets/chunk-QTnfLwEv.js HTTP/1.1" 200
+2026-07-17 20:29:32,815 - uvicorn.access - INFO - 127.0.0.1:2426 - "GET /webui/assets/index-DocW-KSH.css HTTP/1.1" 200
+2026-07-17 20:29:32,849 - uvicorn.access - INFO - 127.0.0.1:2426 - "GET /webui/assets/src-DWlNNfc5.js HTTP/1.1" 200
+2026-07-17 20:29:33,038 - uvicorn.access - INFO - 127.0.0.1:2439 - "GET /webui/assets/dist-BExdoQxQ.js HTTP/1.1" 200
+2026-07-17 20:29:33,041 - uvicorn.access - INFO - 127.0.0.1:2440 - "GET /webui/assets/chunk-5ZQYHXKU-CkER5msB.js HTTP/1.1" 200
+2026-07-17 20:29:33,048 - uvicorn.access - INFO - 127.0.0.1:2438 - "GET /webui/assets/chunk-CSCIHK7Q-DGtgSxmY.js HTTP/1.1" 200
+2026-07-17 20:29:33,050 - uvicorn.access - INFO - 127.0.0.1:2441 - "GET /webui/assets/chunk-O5CBEL6O-Dby7T2LG.js HTTP/1.1" 200
+2026-07-17 20:29:33,066 - uvicorn.access - INFO - 127.0.0.1:2426 - "GET /webui/assets/path-BWPyau1x.js HTTP/1.1" 200
+2026-07-17 20:29:33,087 - uvicorn.access - INFO - 127.0.0.1:2439 - "GET /webui/assets/array-BifhSqXX.js HTTP/1.1" 200
+2026-07-17 20:29:33,104 - uvicorn.access - INFO - 127.0.0.1:2440 - "GET /webui/assets/line-B0KKq2N_.js HTTP/1.1" 200
+2026-07-17 20:29:33,116 - uvicorn.access - INFO - 127.0.0.1:2426 - "GET /webui/assets/chunk-L5ZTLDWV-wdSumQ3D.js HTTP/1.1" 200
+2026-07-17 20:29:33,133 - uvicorn.access - INFO - 127.0.0.1:2439 - "GET /webui/assets/chunk-NZK2D7GU-BP4v2TD5.js HTTP/1.1" 200
+2026-07-17 20:29:33,134 - uvicorn.access - INFO - 127.0.0.1:2441 - "GET /webui/assets/rough.esm-CSKSodPl.js HTTP/1.1" 200
+2026-07-17 20:29:33,150 - uvicorn.access - INFO - 127.0.0.1:2438 - "GET /webui/assets/chunk-3OPIFGDE-Cqs4cZpM.js HTTP/1.1" 200
+2026-07-17 20:29:33,153 - uvicorn.access - INFO - 127.0.0.1:2426 - "GET /webui/assets/chunk-BSJP7CBP-D8Ua6mpo.js HTTP/1.1" 200
+2026-07-17 20:29:33,692 - uvicorn.access - INFO - 127.0.0.1:2438 - "GET /auth-status HTTP/1.1" 200
+2026-07-17 20:29:33,696 - uvicorn.access - INFO - 127.0.0.1:2441 - "GET /webui/favicon.png HTTP/1.1" 200
+2026-07-17 20:29:34,296 - lightrag - INFO - [] Subgraph query successful | Node count: 199 | Edge count: 271
+2026-07-17 20:29:34,316 - uvicorn.access - INFO - 127.0.0.1:2441 - "GET /graphs?label=%E6%BD%A4%E7%BE%BD%E9%9C%B2%E8%A5%BF%E4%BA%9E&max_depth=3&max_nodes=1000 HTTP/1.1" 200
+2026-07-17 20:29:34,320 - uvicorn.access - INFO - 127.0.0.1:2438 - "GET /docs?theme=light HTTP/1.1" 200
+2026-07-17 20:29:34,424 - uvicorn.access - INFO - 127.0.0.1:2438 - "GET /static/swagger-ui/swagger-ui.css HTTP/1.1" 200
+2026-07-17 20:29:34,428 - uvicorn.access - INFO - 127.0.0.1:2441 - "GET /static/swagger-ui/swagger-ui-bundle.js HTTP/1.1" 200
+2026-07-17 20:29:34,927 - uvicorn.access - INFO - 127.0.0.1:2441 - "GET /openapi.json HTTP/1.1" 200
+2026-07-17 20:39:31,560 - uvicorn.access - INFO - 127.0.0.1:3310 - "GET /documents/status_counts HTTP/1.1" 200
+2026-07-17 20:39:44,816 - lightrag - INFO - Embedding func: 16 new workers initialized (Timeouts: Func: 30s, Worker: 60s, Health Check: 75s)
+2026-07-17 20:39:46,478 - lightrag - INFO - keyword LLM func: 10 new workers initialized (Timeouts: Func: 240s, Worker: 480s, Health Check: 495s)
+2026-07-17 20:39:48,613 - lightrag - INFO - Naive query: 3 chunks (chunk_top_k:3 cosine:0.2)
+2026-07-17 20:39:48,615 - lightrag - WARNING - Rerank is enabled but no rerank model is configured. Please set up a rerank model or set enable_rerank=False in query parameters.
+2026-07-17 20:39:48,615 - lightrag - INFO - Final context: 3 chunks
+2026-07-17 20:39:48,616 - lightrag - INFO - query LLM func: 10 new workers initialized (Timeouts: Func: 240s, Worker: 480s, Health Check: 495s)
+2026-07-17 20:39:58,242 - lightrag - INFO -  == LLM cache == saving: mix:keywords:2128138f4e35acfd44b9496527347dbd
+2026-07-17 20:39:58,989 - lightrag - INFO -  == LLM cache == saving: naive:query:718beb28c57dae6ff43782c44154bc28
+2026-07-17 20:39:59,015 - uvicorn.access - INFO - 127.0.0.1:3338 - "POST /query HTTP/1.1" 200
+2026-07-17 20:39:59,434 - lightrag - INFO -  == LLM cache == saving: mix:keywords:50db145a392771923b26a2e88f1e02e5
+2026-07-17 20:40:03,648 - lightrag - INFO - Naive query: 5 chunks (chunk_top_k:5 cosine:0.2)
+2026-07-17 20:40:03,650 - lightrag - WARNING - Rerank is enabled but no rerank model is configured. Please set up a rerank model or set enable_rerank=False in query parameters.
+2026-07-17 20:40:03,651 - lightrag - INFO - Final context: 5 chunks
+2026-07-17 20:40:03,688 - uvicorn.access - INFO - 127.0.0.1:3339 - "POST /query/data HTTP/1.1" 200
+2026-07-17 20:40:33,220 - lightrag - INFO - Query nodes: 露西亞 (top_k:5, cosine:0.2)
+2026-07-17 20:40:33,232 - lightrag - INFO - Local query: 5 entites, 7 relations
+2026-07-17 20:40:33,233 - lightrag - INFO - Query edges: 音樂偏好, 角色特質總結, 音樂風格 (top_k:5, cosine:0.2)
+2026-07-17 20:40:33,241 - lightrag - INFO - Global query: 6 entites, 5 relations
+2026-07-17 20:40:33,242 - lightrag - INFO - Naive query: 3 chunks (chunk_top_k:3 cosine:0.2)
+2026-07-17 20:40:33,242 - lightrag - INFO - Raw search results: 11 entities, 12 relations, 3 vector chunks
+2026-07-17 20:40:33,245 - lightrag - INFO - After truncation: 11 entities, 12 relations
+2026-07-17 20:40:33,308 - lightrag - INFO - Selecting 27 from 125 entity-related chunks by vector similarity
+2026-07-17 20:40:33,308 - lightrag - INFO - Find 5 additional chunks in 5 relations (deduplicated 5)
+2026-07-17 20:40:33,311 - lightrag - INFO - Selecting 5 from 5 relation-related chunks by vector similarity
+2026-07-17 20:40:33,311 - lightrag - INFO - Round-robin merged chunks: 35 -> 32 (deduplicated 3)
+2026-07-17 20:40:33,313 - lightrag - WARNING - Rerank is enabled but no rerank model is configured. Please set up a rerank model or set enable_rerank=False in query parameters.
+2026-07-17 20:40:33,313 - lightrag - INFO - Final context: 11 entities, 12 relations, 3 chunks
+2026-07-17 20:40:33,314 - lightrag - INFO - Final chunks S+F/O: E3/1 R1/1 E1/2
+2026-07-17 20:40:46,706 - lightrag - INFO -  == LLM cache == saving: mix:query:a1625ae6882f697d03e8f88a417692e9
+2026-07-17 20:40:46,736 - uvicorn.access - INFO - 127.0.0.1:3340 - "POST /query HTTP/1.1" 200
+2026-07-17 20:40:59,432 - lightrag - WARNING - Embedding func: Worker timeout for task 2387848439808_45619.718 after 60s
+2026-07-17 20:40:59,433 - lightrag - WARNING - Failed to batch pre-compute embeddings: Embedding func: Worker execution timeout after 60s
+2026-07-17 20:40:59,433 - lightrag - INFO - Query nodes: 露西亞, 喜歡 (top_k:5, cosine:0.2)
+2026-07-17 20:41:23,728 - lightrag - WARNING - Embedding func: Worker timeout for task 2387848438464_45644.0 after 60s
+2026-07-17 20:41:23,729 - lightrag - WARNING - Failed to batch pre-compute embeddings: Embedding func: Worker execution timeout after 60s
+2026-07-17 20:41:23,729 - lightrag - INFO - Query nodes: 露西亞 (top_k:5, cosine:0.2)
+2026-07-17 20:41:48,430 - lightrag - INFO - Local query: 5 entites, 172 relations
+2026-07-17 20:41:48,431 - lightrag - INFO - Query edges: 角色喜好, 兴趣偏好 (top_k:5, cosine:0.2)
+2026-07-17 20:42:01,819 - lightrag - INFO - Local query: 5 entites, 7 relations
+2026-07-17 20:42:01,819 - lightrag - INFO - Query edges: 音樂偏好, 角色特質總結, 音樂風格 (top_k:5, cosine:0.2)
+2026-07-17 20:42:30,548 - lightrag - INFO - Global query: 6 entites, 5 relations
+2026-07-17 20:42:30,879 - lightrag - INFO - Global query: 6 entites, 5 relations
+2026-07-17 20:42:41,227 - lightrag - INFO - Naive query: 5 chunks (chunk_top_k:5 cosine:0.2)
+2026-07-17 20:42:41,227 - lightrag - INFO - Raw search results: 8 entities, 172 relations, 5 vector chunks
+2026-07-17 20:42:41,239 - lightrag - INFO - After truncation: 8 entities, 79 relations
+2026-07-17 20:42:41,563 - lightrag - INFO - Naive query: 3 chunks (chunk_top_k:3 cosine:0.2)
+2026-07-17 20:42:41,564 - lightrag - INFO - Raw search results: 11 entities, 12 relations, 3 vector chunks
+2026-07-17 20:42:41,566 - lightrag - INFO - After truncation: 11 entities, 12 relations
+2026-07-17 20:42:52,303 - lightrag - INFO - Selecting 20 from 124 entity-related chunks by vector similarity
+2026-07-17 20:42:52,305 - lightrag - INFO - Find 91 additional chunks in 32 relations (deduplicated 16)
+2026-07-17 20:42:52,691 - lightrag - INFO - Selecting 27 from 125 entity-related chunks by vector similarity
+2026-07-17 20:42:52,692 - lightrag - INFO - Find 5 additional chunks in 5 relations (deduplicated 5)
+2026-07-17 20:43:03,249 - lightrag - INFO - Selecting 80 from 91 relation-related chunks by vector similarity
+2026-07-17 20:43:03,250 - lightrag - INFO - Round-robin merged chunks: 105 -> 100 (deduplicated 5)
+2026-07-17 20:43:03,263 - lightrag - WARNING - Rerank is enabled but no rerank model is configured. Please set up a rerank model or set enable_rerank=False in query parameters.
+2026-07-17 20:43:03,263 - lightrag - INFO - Final context: 8 entities, 79 relations, 0 chunks
+2026-07-17 20:43:03,265 - uvicorn.access - INFO - 127.0.0.1:3341 - "POST /query/data HTTP/1.1" 200
+2026-07-17 20:43:03,269 - lightrag - INFO - Selecting 5 from 5 relation-related chunks by vector similarity
+2026-07-17 20:43:03,269 - lightrag - INFO - Round-robin merged chunks: 35 -> 32 (deduplicated 3)
+2026-07-17 20:43:03,271 - lightrag - WARNING - Rerank is enabled but no rerank model is configured. Please set up a rerank model or set enable_rerank=False in query parameters.
+2026-07-17 20:43:03,272 - lightrag - INFO - Final context: 11 entities, 12 relations, 3 chunks
+2026-07-17 20:43:03,272 - lightrag - INFO - Final chunks S+F/O: E3/1 R1/1 E1/2
+2026-07-17 20:43:03,274 - lightrag - INFO -  == LLM cache == Query cache hit, using cached response as query result
+2026-07-17 20:43:03,274 - uvicorn.access - INFO - 127.0.0.1:3492 - "POST /query HTTP/1.1" 200
+2026-07-17 20:43:10,825 - lightrag - INFO - Naive query: 3 chunks (chunk_top_k:3 cosine:0.2)
+2026-07-17 20:43:10,826 - lightrag - WARNING - Rerank is enabled but no rerank model is configured. Please set up a rerank model or set enable_rerank=False in query parameters.
+2026-07-17 20:43:10,826 - lightrag - INFO - Final context: 3 chunks
+2026-07-17 20:43:10,827 - lightrag - INFO -  == LLM cache == Query cache hit, using cached response as query result
+2026-07-17 20:43:10,827 - uvicorn.access - INFO - 127.0.0.1:3707 - "POST /query HTTP/1.1" 200
+2026-07-17 22:01:21,366 - uvicorn.access - INFO - 127.0.0.1:14796 - "GET /documents/status_counts HTTP/1.1" 200
+2026-07-17 22:01:21,369 - uvicorn.access - INFO - 127.0.0.1:14796 - "GET /openapi.json HTTP/1.1" 200

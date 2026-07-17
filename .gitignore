@@ -21,7 +21,7 @@ Thumbs.db
 
 # Generated logs / reports
 /logs/
-/reports/
+/report
 /python-audio-separator/logs/
 
 # Temporary audio processing outputs
