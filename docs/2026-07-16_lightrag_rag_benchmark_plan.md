@@ -191,10 +191,10 @@ Gate：synthetic + 4-pair live spike 的 schema parse success rate 必須 100%�
 在 AI 出題前先用 deterministic candidate packs 統計：
 
 - 有多少跨 2 個以上 `source_path` 的 evidence combinations。
-- 每組是否有明確、非推測的共同 entity/event/topic link。
+- 每組是否有至少 2 個不同 `source_path` 的 evidence；`cross_source_link` 可作為額外 metadata，但不是凍結必要條件。
 - 是否能滿足來源覆蓋、重複度與 answer-slot contract。
 
-不足時輸出 shortfall 並停止，不可讓 AI 無限補題或放寬 gold provenance。
+不足時輸出 shortfall 並停止，不可讓 AI 無限補題或放寬 gold evidence provenance。
 
 ## 6. Dataset 設計
 
@@ -306,6 +306,7 @@ uv run python -m rushia_rag_eval.question_cli new `
   --dataset-id rag-eval-v1 `
   --generation-id rag-eval-v1-gen-001 `
   --input-dir data_cleaned `
+  --translated-input-dir data_translated `
   --category 雜談 `
   --limit-files 10 `
   --limit-segments-per-file 10 `
@@ -315,10 +316,11 @@ uv run python -m rushia_rag_eval.question_cli new `
 
 子命令：`new`、`source`、`build`、`validate`、`freeze`。
 
-- `new` 寫 staging，全部 generation phases 成功才原子 promote 為 current；不自動 freeze。
+- `new` 同時凍結 `data_cleaned` 的原文 evidence 與 `data_translated` 中相同 segment UID 的 `translation_status=ok` 繁中 evidence；缺檔、fingerprint 或原文不一致必須 fail closed。未通過翻譯審核的 segment 不可進雙語候選池。
 - `build` / `validate` 預設續用 current，不重抽 source。
+- `build --generate-candidates` 先由原文 evidence 建立共用 `pair_spec` 與 `source_original` 題面，再以凍結的繁中 evidence 獨立產生 `translated_zh_tw` 題面；`translations.draft.jsonl` 必須有每個 pair 一筆草稿與翻譯 evidence hash。不得只把原文題面翻譯成繁中。
 - `validate` 不呼叫 AI、不改 draft，只更新 validation report 與未完成 decision template。
-- `freeze` 只接受所有 translation、pair spec 與兩個 tracks 均有結構化 approve/edit/reject decision 的 current generation。
+- `freeze` 若提供 decision JSON，會套用所有 translation、pair spec 與兩個 tracks 的結構化 approve/edit/reject decision；未提供時保留 current drafts 原樣凍結，並在 frozen artifact 標記 `review_status=skipped`。
 - 只有人工 decision JSON 是正式輸入；Markdown 只供閱讀。
 
 ### 8.2 Benchmark CLI
