@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import json
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from rushia_rag_eval.benchmark_cli import build_parser, command_run, command_score, load_frozen_cases
+from rushia_rag_eval.benchmark_cli import (
+    _RunProgressSink,
+    build_parser,
+    command_run,
+    command_score,
+    load_frozen_cases,
+)
 from rushia_rag_eval.crosswalk import build_crosswalk
 from rushia_rag_eval.lightrag_client import (
     EndpointNotAllowedError,
@@ -312,6 +320,7 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
 
     def test_runner_keeps_query_data_and_query_traces_separate_and_writes_jsonl(self) -> None:
         client = _QueryClient()
+        progress_snapshots: list[dict[str, object]] = []
         case = {
             "case_id": "pair-1:source_original",
             "question_pair_id": "pair-1",
@@ -319,7 +328,17 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
             "suite": "source_local",
             "question": "請回答封閉欄位",
             "modes": ["naive"],
-            "pair_spec": {"answer_type": "set", "slots": []},
+            "pair_spec": {
+                "answer_type": "set",
+                "slots": [
+                    {
+                        "slot_id": "slot-1",
+                        "required": True,
+                        "accepted_values": ["frozen-secret"],
+                        "evidence_ids": ["ev-1"],
+                    }
+                ],
+            },
             "evidence": [{"evidence_id": "ev-1"}],
         }
         with patch.object(runner, "_load_answer_validator", return_value=None):
@@ -328,15 +347,28 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
                 [case],
                 config=RunnerConfig(concurrency=1),
                 crosswalk_records=[{"case_id": "pair-1:source_original", "status": "matched"}],
+                progress_callback=lambda snapshot: progress_snapshots.append(dict(snapshot)),
             )
 
         self.assertEqual(run.summary["success_count"], 1)
         self.assertEqual([name for name, _payload in client.calls], ["data", "answer"])
+        self.assertEqual(client.calls[0][1]["query"], case["question"])
+        answer_query = client.calls[1][1]["query"]
+        self.assertIn("Return exactly one valid JSON object", answer_query)
+        self.assertIn('"slot_id":"slot-1"', answer_query)
+        self.assertNotIn("accepted_values", answer_query)
+        self.assertNotIn("frozen-secret", answer_query)
+        self.assertEqual(client.calls[1][1]["response_type"], "Valid JSON object only")
         record = run.records[0]
         self.assertEqual(record["retrieval"]["references"], ["retrieval-ref"])
         self.assertEqual(record["answer"]["references"], ["answer-ref"])
         self.assertEqual(record["answer"]["parsed_slots"], [])
         self.assertEqual(record["run_status"], "success")
+        self.assertEqual(progress_snapshots[0]["state"], "running")
+        self.assertEqual(progress_snapshots[0]["total_case_mode_runs"], 1)
+        self.assertEqual(progress_snapshots[-1]["state"], "completed")
+        self.assertEqual(progress_snapshots[-1]["completed_case_mode_runs"], 1)
+        self.assertEqual(progress_snapshots[-1]["summary"]["success_count"], 1)
         self.assertEqual(record["crosswalk"]["status"], "passed")
 
         with TemporaryDirectory() as temp_dir:
@@ -347,6 +379,64 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
         self.assertIn("retrieval-ref", raw)
         self.assertIn("retrieval_result", retrieval)
         self.assertIn("answer_result", answers)
+
+    def test_runner_emits_heartbeat_while_requests_are_pending(self) -> None:
+        progress_snapshots: list[dict[str, object]] = []
+        case = {
+            "case_id": "pair-1:source_original",
+            "question_pair_id": "pair-1",
+            "track": "source_original",
+            "suite": "source_local",
+            "question": "question",
+            "modes": ["naive"],
+        }
+
+        def slow_record(*_args: object) -> dict[str, object]:
+            time.sleep(0.04)
+            return {
+                "case_id": "pair-1:source_original",
+                "question_pair_id": "pair-1",
+                "track": "source_original",
+                "mode": "naive",
+                "run_status": "success",
+                "retrieval": {"status": "success"},
+                "answer": {"status": "success"},
+                "errors": [],
+            }
+
+        with patch.object(runner, "_run_case_mode", side_effect=slow_record):
+            run_cases(
+                object(),
+                [case],
+                config=RunnerConfig(concurrency=1, heartbeat_interval_seconds=0.01),
+                progress_callback=lambda snapshot: progress_snapshots.append(dict(snapshot)),
+            )
+
+        heartbeats = [snapshot for snapshot in progress_snapshots if snapshot["heartbeat"]]
+        self.assertTrue(heartbeats)
+        self.assertEqual(heartbeats[0]["completed_case_mode_runs"], 0)
+        self.assertEqual(heartbeats[0]["active_case_mode_runs"], 1)
+        self.assertGreaterEqual(heartbeats[0]["elapsed_seconds"], 0.0)
+
+    def test_run_progress_sink_writes_artifact_and_stderr_bar(self) -> None:
+        stream = StringIO()
+        snapshot = {
+            "state": "running",
+            "total_case_mode_runs": 3,
+            "completed_case_mode_runs": 1,
+            "elapsed_seconds": 5.0,
+            "heartbeat": True,
+            "summary": {"success_count": 1, "partial_count": 0, "failed_count": 0},
+        }
+        with TemporaryDirectory() as temp_dir, patch("sys.stderr", stream):
+            path = Path(temp_dir) / "run_progress.json"
+            _RunProgressSink(path, enabled=True)(snapshot)
+            persisted = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(persisted["completed_case_mode_runs"], 1)
+        self.assertIn("RAG evaluate", stream.getvalue())
+        self.assertIn("1/3", stream.getvalue())
+        self.assertIn("heartbeat", stream.getvalue())
 
     def test_runner_uses_strict_json_parser_and_frozen_pair_spec(self) -> None:
         pair_spec = {
@@ -430,6 +520,10 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
             self.assertEqual(run_result.code, 0, run_result.payload)
             self.assertTrue((output_dir / "raw_qa.jsonl").exists())
             self.assertTrue((output_dir / "live_kb_inventory.json").exists())
+            progress = json.loads((output_dir / "run_progress.json").read_text(encoding="utf-8"))
+            self.assertEqual(progress["state"], "completed")
+            self.assertEqual(progress["completed_case_mode_runs"], 4)
+            self.assertEqual(progress["remaining_case_mode_runs"], 0)
             readiness = json.loads((output_dir / "runtime_readiness.json").read_text(encoding="utf-8"))
             self.assertTrue(readiness["ready"])
             self.assertEqual(readiness["probe_count"], 2)

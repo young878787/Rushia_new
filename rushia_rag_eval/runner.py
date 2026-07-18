@@ -7,8 +7,9 @@ import importlib
 import json
 import time
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -46,6 +47,7 @@ class RunnerConfig:
     concurrency: int = 1
     retries: int = 0
     retry_backoff_seconds: float = 0.0
+    heartbeat_interval_seconds: float = 5.0
 
     def __post_init__(self) -> None:
         if self.concurrency <= 0:
@@ -54,12 +56,17 @@ class RunnerConfig:
             raise ValueError("retries cannot be negative")
         if self.retry_backoff_seconds < 0:
             raise ValueError("retry_backoff_seconds cannot be negative")
+        if self.heartbeat_interval_seconds <= 0:
+            raise ValueError("heartbeat_interval_seconds must be positive")
 
 
 @dataclass(frozen=True)
 class BenchmarkRun:
     records: tuple[dict[str, Any], ...]
     summary: dict[str, Any]
+
+
+ProgressCallback = Callable[[Mapping[str, Any]], None]
 
 
 def counterbalanced_modes(modes: Sequence[str], key: str) -> tuple[str, ...]:
@@ -89,6 +96,34 @@ def _question_text(case: Mapping[str, Any]) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     raise ValueError(f"case {_case_identifier(case)} is missing a non-empty question")
+
+
+def _structured_answer_query(question: str, pair_spec: Mapping[str, Any] | None) -> str:
+    """Add the public slot contract without exposing frozen gold values."""
+
+    slots = pair_spec.get("slots") if isinstance(pair_spec, Mapping) else None
+    public_slots = []
+    if isinstance(slots, list):
+        for slot in slots:
+            if not isinstance(slot, Mapping) or not isinstance(slot.get("slot_id"), str):
+                continue
+            public_slots.append(
+                {
+                    "slot_id": slot["slot_id"],
+                    "required": bool(slot.get("required")),
+                    "answer_type": slot.get("answer_type", pair_spec.get("answer_type")),
+                }
+            )
+    public_contract = json.dumps(public_slots, ensure_ascii=False, separators=(",", ":"))
+    return (
+        f"{question}\n\n"
+        "Return exactly one valid JSON object and no Markdown or surrounding prose. "
+        'The object must have the shape {"answer_text":"readable answer",'
+        '"answers":[{"slot_id":"declared slot id","values":[],"reference_ids":[]}]}. '
+        "Use JSON numbers for numeric values and JSON booleans for boolean values. "
+        "Include one answers[] entry for every declared slot; use an empty values array when unknown. "
+        f"Declared slots: {public_contract}"
+    )
 
 
 def modes_for_case(case: Mapping[str, Any], config: RunnerConfig) -> tuple[str, ...]:
@@ -295,13 +330,19 @@ def _run_case_mode(
         # Do not short-circuit: each endpoint is an independent probe and both
         # traces are necessary even if one endpoint fails.
         retrieval = _call_endpoint(client.query_data, "/query/data", request_payload, config)
-        answer = _call_endpoint(client.query, "/query", request_payload, config)
+        pair_spec = case.get("pair_spec") if isinstance(case.get("pair_spec"), Mapping) else None
+        answer_payload = {
+            **request_payload,
+            "query": _structured_answer_query(question, pair_spec),
+            "response_type": "Valid JSON object only",
+        }
+        answer = _call_endpoint(client.query, "/query", answer_payload, config)
         parsed_output = None
         parse_error = None
         if answer["status"] == "success":
             parsed_output, parse_error = parse_answer_payload(
                 answer.get("raw_response"),
-                pair_spec=case.get("pair_spec") if isinstance(case.get("pair_spec"), Mapping) else None,
+                pair_spec=pair_spec,
             )
 
     answer["parsed_output"] = parsed_output
@@ -413,8 +454,9 @@ def run_cases(
     *,
     config: RunnerConfig | None = None,
     crosswalk_records: Iterable[Mapping[str, Any]] | None = None,
+    progress_callback: ProgressCallback | None = None,
 ) -> BenchmarkRun:
-    """Run all frozen cases with bounded concurrency and stable output order."""
+    """Run all frozen cases with bounded concurrency, progress, and stable output order."""
 
     active_config = config or RunnerConfig()
     case_list = [dict(case) for case in cases if isinstance(case, Mapping)]
@@ -433,12 +475,87 @@ def run_cases(
     def execute(item: tuple[Mapping[str, Any], str, int]) -> dict[str, Any]:
         return _run_case_mode(client, item[0], item[1], item[2], active_config, crosswalk_index)
 
-    if active_config.concurrency == 1 or len(plan) <= 1:
-        records = [execute(item) for item in plan]
-    else:
+    total = len(plan) + len(invalid_records)
+    completed_records: list[dict[str, Any]] = list(invalid_records)
+
+    started_at = time.monotonic()
+
+    def emit_progress(
+        state: str,
+        latest: Mapping[str, Any] | None = None,
+        *,
+        heartbeat: bool = False,
+    ) -> None:
+        if progress_callback is None:
+            return
+        summary = summarize_run(completed_records)
+        endpoint_status_counts: dict[str, Counter[str]] = {
+            "retrieval": Counter(),
+            "answer": Counter(),
+        }
+        for record in completed_records:
+            for field in endpoint_status_counts:
+                trace = record.get(field)
+                if isinstance(trace, Mapping):
+                    endpoint_status_counts[field][str(trace.get("status", "unknown"))] += 1
+        progress_callback(
+            {
+                "schema_version": 1,
+                "state": state,
+                "updated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "total_case_mode_runs": total,
+                "completed_case_mode_runs": len(completed_records),
+                "remaining_case_mode_runs": total - len(completed_records),
+                "active_case_mode_runs": min(
+                    active_config.concurrency,
+                    max(total - len(completed_records), 0),
+                ),
+                "concurrency": active_config.concurrency,
+                "elapsed_seconds": round(time.monotonic() - started_at, 1),
+                "heartbeat": heartbeat,
+                "summary": summary,
+                "endpoint_status_counts": {
+                    endpoint: dict(sorted(counts.items()))
+                    for endpoint, counts in endpoint_status_counts.items()
+                },
+                "latest_completed": (
+                    {
+                        "case_id": latest.get("case_id"),
+                        "question_pair_id": latest.get("question_pair_id"),
+                        "track": latest.get("track"),
+                        "mode": latest.get("mode"),
+                        "run_status": latest.get("run_status"),
+                    }
+                    if latest is not None
+                    else None
+                ),
+            }
+        )
+
+    emit_progress("running")
+    records: list[dict[str, Any]] = []
+    if plan:
         with ThreadPoolExecutor(max_workers=active_config.concurrency, thread_name_prefix="rag-eval") as executor:
-            records = list(executor.map(execute, plan))
+            futures = {executor.submit(execute, item): index for index, item in enumerate(plan)}
+            completed_by_index: dict[int, dict[str, Any]] = {}
+            pending = set(futures)
+            while pending:
+                done, pending = wait(
+                    pending,
+                    timeout=active_config.heartbeat_interval_seconds,
+                    return_when=FIRST_COMPLETED,
+                )
+                if not done:
+                    emit_progress("running", heartbeat=True)
+                    continue
+                for future in done:
+                    record = future.result()
+                    completed_by_index[futures[future]] = record
+                    completed_records.append(record)
+                    emit_progress("running", record)
+            records = [completed_by_index[index] for index in range(len(plan))]
     records.extend(invalid_records)
+    emit_progress("completed")
     return BenchmarkRun(records=tuple(records), summary=summarize_run(records))
 
 

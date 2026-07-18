@@ -31,6 +31,7 @@ from .path_config import (
     resolve_dataset_root,
     resolve_run_root,
 )
+from .progress import TerminalProgressBar
 from .runner import RunnerConfig, modes_for_case, run_cases, write_run_artifacts
 
 
@@ -308,6 +309,47 @@ def _write_runtime_readiness(
     return ready, payload, str(path)
 
 
+def _write_run_progress(path: Path, snapshot: Mapping[str, Any]) -> None:
+    """Atomically refresh the single global execution-progress snapshot."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_suffix(path.suffix + ".tmp")
+    temporary_path.write_text(json.dumps(dict(snapshot), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary_path.replace(path)
+
+
+class _RunProgressSink:
+    """Persist progress and mirror it to one compact stderr progress bar."""
+
+    def __init__(self, path: Path, *, enabled: bool) -> None:
+        self.path = path
+        self.enabled = enabled
+        self._bar: TerminalProgressBar | None = None
+
+    def __call__(self, snapshot: Mapping[str, Any]) -> None:
+        _write_run_progress(self.path, snapshot)
+        total = int(snapshot.get("total_case_mode_runs", 0))
+        if self.enabled and self._bar is None and total > 0:
+            self._bar = TerminalProgressBar(total=total, label="RAG evaluate")
+        if self._bar is None:
+            return
+
+        completed = int(snapshot.get("completed_case_mode_runs", 0))
+        summary = snapshot.get("summary") if isinstance(snapshot.get("summary"), Mapping) else {}
+        elapsed = float(snapshot.get("elapsed_seconds", 0.0))
+        phase = (
+            f"{snapshot.get('state', 'running')} elapsed={elapsed:.0f}s "
+            f"ok={summary.get('success_count', 0)} "
+            f"partial={summary.get('partial_count', 0)} "
+            f"failed={summary.get('failed_count', 0)}"
+        )
+        if snapshot.get("heartbeat"):
+            phase += " heartbeat"
+        self._bar.update(completed, phase=phase)
+        if snapshot.get("state") == "completed":
+            self._bar.close()
+
+
 def command_run(args: argparse.Namespace) -> CommandResult:
     output_dir = _output_dir(args)
     dataset_dir = _dataset_dir(args)
@@ -341,7 +383,15 @@ def command_run(args: argparse.Namespace) -> CommandResult:
         memory_root=args.memory_root,
     )
     crosswalk_paths = write_crosswalk_artifacts(crosswalk, output_dir)
-    run = run_cases(client, cases, config=runner_config, crosswalk_records=crosswalk.records)
+    progress_path = output_dir / "run_progress.json"
+    progress_sink = _RunProgressSink(progress_path, enabled=not args.no_progress)
+    run = run_cases(
+        client,
+        cases,
+        config=runner_config,
+        crosswalk_records=crosswalk.records,
+        progress_callback=progress_sink,
+    )
     run_manifest = {
         "schema_version": 1,
         "dataset_id": args.dataset_id,
@@ -370,6 +420,7 @@ def command_run(args: argparse.Namespace) -> CommandResult:
             "artifacts": {
                 **preflight_result.payload["artifacts"],
                 "runtime_readiness": runtime_readiness_path,
+                "run_progress": str(progress_path),
                 **crosswalk_paths,
                 **run_paths,
             },
@@ -487,7 +538,7 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--include-references", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--include-chunk-content", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--stream", action=argparse.BooleanOptionalAction, default=False)
-    parser.add_argument("--no-progress", action="store_true", help="Reserved: stdout is always machine-readable")
+    parser.add_argument("--no-progress", action="store_true", help="Disable stderr progress; JSON artifacts remain enabled")
 
 
 def build_parser() -> argparse.ArgumentParser:
