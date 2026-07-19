@@ -1,7 +1,7 @@
 # Rushia Memory Post-Process
 
 `rushia_memory` is the post-process boundary for `docs/translation_memory_plan.md`.
-It reads cleaned Japanese transcript JSON from `data_cleaned/`, writes bilingual
+It reads cleaned Japanese transcript JSON from `data/cleaned/`, writes bilingual
 and memory artifacts, then materializes deterministic index/review artifacts.
 
 It does not modify `rushia_transcribe`, ASR, VAD, or punctuation behavior.
@@ -30,13 +30,13 @@ control keys are still accepted as fallbacks during migration.
 Canonical package CLI:
 
 ```powershell
-python -m rushia_memory run --input-dir data_cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
+python -m rushia_memory run --input-dir data/cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
 ```
 
 Repo-root convenience wrapper:
 
 ```powershell
-python translation_memory_pipeline.py --input-dir data_cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
+python translation_memory_pipeline.py --input-dir data/cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
 ```
 
 Runtime reports default to `logs/translation_memory/<run_id>/` and the terminal
@@ -48,7 +48,7 @@ Use `--no-progress` when you want a fully quiet run, or override paths with
 Live 5-file full workflow sample, requires `OPENCODE_GO_API_KEY`:
 
 ```powershell
-python -m rushia_memory run --input-dir data_cleaned --category 雜談 --limit-files 5
+python -m rushia_memory run --input-dir data/cleaned --category 雜談 --limit-files 5
 ```
 
 Use `--limit-segments-per-file` for human-friendly sampling across several
@@ -90,10 +90,10 @@ python -m unittest discover -s tests -p "test_rushia_memory*.py"
 
 Generated files are ignored by Git:
 
-- `data_translated/雜談/*.bilingual.json`
-- `data_memory/雜談/*.stream_summary.json`
-- `data_memory/雜談/*.memory.json`
-- `data_memory/index/*.json`
+- `data/translated/雜談/*.bilingual.json`
+- `data/memory/雜談/*.stream_summary.json`
+- `data/memory/雜談/*.memory.json`
+- `data/memory/index/*.json`
 - `logs/translation_memory/<run_id>/translation_memory_sample_report.json`
 - `logs/translation_memory/<run_id>/input_manifest.json`
 - `logs/translation_memory/<run_id>/review_highlights.json`

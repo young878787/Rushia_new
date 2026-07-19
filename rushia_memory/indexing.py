@@ -53,8 +53,8 @@ INDEX_FILENAMES = {
 
 def refresh_global_index_artifacts(
     *,
-    memory_dir: str | Path = "data_memory",
-    index_dir: str | Path = "data_memory/index",
+    memory_dir: str | Path = "data/memory",
+    index_dir: str | Path = "data/memory/index",
     translation_coverage_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     memory_paths = sorted(Path(memory_dir).rglob("*.memory.json"))

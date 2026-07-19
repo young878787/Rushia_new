@@ -1,6 +1,6 @@
 """主清洗管線 v3 - 擴展規則 + 日文標準化 + fan_name 下游跳過標記 + SRT 結構適配。
 
-讀取 data/ 下 45 個音檔轉錄 JSON:
+讀取 data/raw/ 下 45 個音檔轉錄 JSON:
   1) 套用 8 條原始 ASR 規則 (來自 rushia_ja_zh_vocab.json,含 R008 方向覆寫)
   2) 套用 5 條擴展規則 (R009-R013, R009 使用 regex 加 8 種後綴 exclusion)
   3) 套用 4 條 v2 新增規則 (R015-R018: 講者名 14 變體、tag-list 跳過、ASR 噪音、ACR→ASMR)
@@ -10,7 +10,7 @@
   7) 標記翻譯準備度 metadata (供下游 KG 使用)
 
 產出:
-  - data_cleaned/雜談/{filename}.json   (清洗後)
+  - data/cleaned/雜談/{filename}.json   (清洗後)
   - data_review/review_queue.csv        (需人工審核;不含 fan_name)
   - data_review/skip_queue.csv          (fan_name 等下游跳過清單)
   - reports/rules.json / lineage.json / validation.json
@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any
 
 
-DATA_ROOT = Path("data")
-CLEANED_ROOT = Path("data_cleaned")
+DATA_ROOT = Path("data/raw")
+CLEANED_ROOT = Path("data/cleaned")
 REVIEW_DIR = Path("data_review")
 REPORTS_DIR = Path("reports")
 VOCAB_PATH = Path("rushia_wiki/rushia_ja_zh_vocab.json")
@@ -576,7 +576,7 @@ def build_queues(all_files_stats: list[dict[str, Any]]) -> tuple[list[dict[str, 
 
 def build_lineage(rules: list[dict[str, Any]]) -> dict[str, Any]:
     return {
-        "schema": "data_cleaned/雜談/{file}.json 與 data/雜談/{file}.json 同結構,每段多出 raw_text 與 cleaning 欄位。v3 新增 is_template 與 timestamp_overlap_with_prev 兩個 cleaning 子欄位。",
+        "schema": "data/cleaned/雜談/{file}.json 與 data/raw/雜談/{file}.json 同結構,每段多出 raw_text 與 cleaning 欄位。v3 新增 is_template 與 timestamp_overlap_with_prev 兩個 cleaning 子欄位。",
         "fields": [
             {
                 "output_field": "text",
@@ -716,7 +716,7 @@ def render_report(
     md.append("  - **SRT timestamp 重疊偵測** (只標記不變動,新增 `timestamp_overlap_with_prev` 欄位)")
     md.append("  - 翻譯準備度 metadata: `cleaning.translation_priority` (high/normal/skip/low)")
     md.append("- 輸出:")
-    md.append("  - cleaned JSON: `data_cleaned/雜談/{file}.json`")
+    md.append("  - cleaned JSON: `data/cleaned/雜談/{file}.json`")
     md.append("  - review queue: `data_review/review_queue.csv` (不含 fan_name/tag_list/repetition)")
     md.append("  - skip queue: `data_review/skip_queue.csv` (fan_name + tag_list + repetition 等下游跳過)")
     md.append("  - rules/lineage/validation: `reports/`\n")
@@ -881,7 +881,7 @@ def render_report(
     md.append(f"| `low` (空) | {trans_dist.get('low', 0)} | 空字串 |")
     md.append("")
     md.append("下游翻譯 pipeline 建議:")
-    md.append("1. 載入 `data_cleaned/雜談/*.json`")
+    md.append("1. 載入 `data/cleaned/雜談/*.json`")
     md.append("2. 過濾 `cleaning.skip_for_downstream == true` 的 segments")
     md.append("3. 對 `cleaning.translation_priority == 'high'` 優先翻譯 (這些有 ASR 修正,語意最準確)")
     md.append("4. 對 `cleaning.translation_priority == 'normal'` 一般翻譯")
@@ -1047,7 +1047,7 @@ def main() -> int:
     print(f"  - timestamp overlap segments: {totals['timestamp_overlap_segments']}")
     print()
     print("輸出:")
-    print(f"  - data_cleaned/雜談/ ({len(file_stats)} 個清洗後 JSON)")
+    print(f"  - data/cleaned/雜談/ ({len(file_stats)} 個清洗後 JSON)")
     print(f"  - data_review/review_queue.csv ({len(review_rows)} 列)")
     print(f"  - data_review/skip_queue.csv ({len(skip_rows)} 列)")
     print(f"  - reports/data_cleaning_report.md")

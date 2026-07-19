@@ -52,9 +52,10 @@ def _normalise_relative_source_path(value: Any) -> str | None:
     candidate = value.strip().replace("\\", "/")
     candidate = candidate.removeprefix("./")
     lower = candidate.lower()
-    prefix = "data_cleaned/"
-    if lower.startswith(prefix):
-        candidate = candidate[len(prefix) :]
+    for prefix in ("data/cleaned/", "data_cleaned/"):
+        if lower.startswith(prefix):
+            candidate = candidate[len(prefix) :]
+            break
     candidate = candidate.strip("/")
     if not candidate or any(part in {"", ".", ".."} for part in candidate.split("/")):
         return None
@@ -471,7 +472,7 @@ def build_crosswalk(
     evidence_records: Iterable[Mapping[str, Any]],
     *,
     document_inventory: Mapping[str, Any] | Sequence[Mapping[str, Any]],
-    memory_root: str | Path = "data_memory",
+    memory_root: str | Path = "data/memory",
 ) -> CrosswalkResult:
     """Build a deterministic JSONL-ready crosswalk and feasibility report."""
 

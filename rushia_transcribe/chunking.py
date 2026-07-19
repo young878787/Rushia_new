@@ -115,7 +115,7 @@ def export_chunks(
 ) -> list[Path]:
     """
     使用 pydub 將原始音檔依 chunks 切分為暫存 .wav 檔。
-    匯出到 temp_wav/{relative_stem}/chunk_NNN.wav。
+    匯出到 data/audio/temp_wav/{relative_stem}/chunk_NNN.wav。
     回傳匯出檔案路徑列表（順序與 chunks 一致）。
 
     記憶體注意事項：

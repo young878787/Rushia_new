@@ -1032,7 +1032,7 @@ def _add_api_args(parser: argparse.ArgumentParser) -> None:
 
 def _add_run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cases-file", default=None, help="Optional JSONL filename/path within frozen dataset")
-    parser.add_argument("--memory-root", default="data_memory", help="Read-only data_memory artifact root for crosswalk")
+    parser.add_argument("--memory-root", default="data/memory", help="Read-only data/memory artifact root for crosswalk")
     parser.add_argument("--concurrency", type=int, default=1, help="Bounded query concurrency")
     parser.add_argument("--retries", type=int, default=0, help="Retry count after an initial retriable failure")
     parser.add_argument("--retry-backoff-seconds", type=float, default=0.0, help="Deterministic retry delay multiplier")

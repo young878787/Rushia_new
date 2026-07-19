@@ -103,9 +103,9 @@ def _synthesize_chunk_log_from_output(
 
 
 def migrate_legacy_outputs(
-    wav_dir: Path = Path("wav"),
+    wav_dir: Path = Path("data/audio/wav"),
     legacy_output_dir: Path = Path("srt"),
-    data_dir: Path = Path("data"),
+    data_dir: Path = Path("data/raw"),
     logs_root: Path = Path("logs/transcribe_runs"),
 ) -> dict[str, int]:
     """將舊的 srt outputs / partial logs 搬到新的 data / logs contract。"""

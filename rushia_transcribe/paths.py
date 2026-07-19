@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def get_audio_relative_stem(wav_path: Path, wav_dir: Path = Path("wav")) -> Path:
+def get_audio_relative_stem(wav_path: Path, wav_dir: Path = Path("data/audio/wav")) -> Path:
     """
     回傳 wav_path 在 wav_dir 下的相對檔名主幹。
-    例如 wav/雜談/foo.wav -> 雜談/foo；若檔案不在 wav_dir 下，退回檔名主幹。
+    例如 data/audio/wav/雜談/foo.wav -> 雜談/foo；若檔案不在 wav_dir 下，退回檔名主幹。
     """
     try:
         relative_path = wav_path.resolve().relative_to(wav_dir.resolve())
@@ -17,8 +17,8 @@ def get_audio_relative_stem(wav_path: Path, wav_dir: Path = Path("wav")) -> Path
 
 def get_json_output_path(
     wav_path: Path,
-    wav_dir: Path = Path("wav"),
-    data_dir: Path = Path("data"),
+    wav_dir: Path = Path("data/audio/wav"),
+    data_dir: Path = Path("data/raw"),
 ) -> Path:
     """回傳 wav_path 對應的最終 transcript JSON 輸出路徑。"""
     return data_dir / get_audio_relative_stem(wav_path, wav_dir).with_suffix(".json")

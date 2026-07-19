@@ -37,10 +37,10 @@ from .validation import validate_translation_memory_outputs
 from .wiki_context import build_wiki_context_pack
 
 
-DEFAULT_INPUT_DIR = "data_cleaned"
-DEFAULT_TRANSLATED_DIR = "data_translated"
-DEFAULT_MEMORY_DIR = "data_memory"
-DEFAULT_INDEX_DIR = "data_memory/index"
+DEFAULT_INPUT_DIR = "data/cleaned"
+DEFAULT_TRANSLATED_DIR = "data/translated"
+DEFAULT_MEMORY_DIR = "data/memory"
+DEFAULT_INDEX_DIR = "data/memory/index"
 DEFAULT_REVIEW_DASHBOARD_JSON_FILENAME = "review_queue_dashboard.json"
 DEFAULT_REVIEW_DASHBOARD_MD_FILENAME = "review_queue_dashboard.md"
 DEFAULT_REVIEW_DECISIONS_TEMPLATE_FILENAME = "review_decisions.template.json"

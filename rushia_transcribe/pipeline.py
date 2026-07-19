@@ -37,8 +37,8 @@ async def process_audio_async(
     """
     relative_stem = get_audio_relative_stem(wav_path)
     audio_name = relative_stem.name
-    output_dir = Path("data") / relative_stem.parent
-    temp_root = Path("temp_wav")
+    output_dir = Path("data/raw") / relative_stem.parent
+    temp_root = Path("data/audio/temp_wav")
     temp_dir = temp_root / relative_stem
     output_path = output_dir / f"{audio_name}.json"
     if batch_log is not None:

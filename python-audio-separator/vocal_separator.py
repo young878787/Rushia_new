@@ -5,9 +5,9 @@ r"""
 流程：
     1. 掃描 audio/雜談 下所有音檔（.m4a / .webm / .mp3 / .wav / .flac 等）
     2. 跳過 < 2 分鐘的短音檔（記錄到日誌）
-    3. 使用 ffmpeg 轉換為 PCM_16 WAV（暫存到 wav/雜談/temp）
+    3. 使用 ffmpeg 轉換為 PCM_16 WAV（暫存到 data/audio/wav/雜談/temp）
     4. 使用 audio-separator + BS-RoFormer MDXC 模型分離人聲
-    5. 輸出人聲 WAV 到 wav/雜談/
+    5. 輸出人聲 WAV 到 data/audio/wav/雜談/
     6. 清理暫存檔案
 
 使用方式：
@@ -44,7 +44,7 @@ from tqdm import tqdm
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 AUDIO_INPUT_DIR = PROJECT_ROOT / "audio" / "雜談"
-WAV_OUTPUT_DIR = PROJECT_ROOT / "wav" / "雜談"
+WAV_OUTPUT_DIR = PROJECT_ROOT / "data" / "audio" / "wav" / "雜談"
 TEMP_DIR = WAV_OUTPUT_DIR / "temp"
 LOG_DIR = PROJECT_ROOT / "python-audio-separator" / "logs"
 DEFAULT_BENCHMARK_FILE = (

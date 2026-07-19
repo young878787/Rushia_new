@@ -28,9 +28,9 @@ REQUIRED_INDEX_ARTIFACTS = {
 def validate_translation_memory_outputs(
     *,
     report_path: str | Path = "reports/translation_memory_sample_report.json",
-    translated_dir: str | Path = "data_translated",
-    memory_dir: str | Path = "data_memory",
-    index_dir: str | Path = "data_memory/index",
+    translated_dir: str | Path = "data/translated",
+    memory_dir: str | Path = "data/memory",
+    index_dir: str | Path = "data/memory/index",
     review_highlights_path: str | Path = "reports/review_highlights.json",
 ) -> dict[str, Any]:
     issues: list[dict[str, str]] = []

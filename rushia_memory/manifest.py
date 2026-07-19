@@ -147,7 +147,9 @@ def _discover_json_files(input_path: Path, *, category: str | None) -> tuple[lis
 
     direct_files = sorted(input_path.glob("*.json"))
     if direct_files:
-        if input_path.parent.name == "data_cleaned":
+        if input_path.parent.name == "data_cleaned" or (
+            input_path.parent.name == "cleaned" and input_path.parent.parent.name == "data"
+        ):
             return direct_files, input_path.parent
         return direct_files, input_path
 

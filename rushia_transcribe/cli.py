@@ -27,7 +27,7 @@ def parse_args() -> argparse.Namespace:
         "--audio",
         type=str,
         default=None,
-        help="指定單一 .wav 路徑（不指定則掃描 wav/ 全部）",
+        help="指定單一 .wav 路徑（不指定則掃描 data/audio/wav/ 全部）",
     )
     parser.add_argument(
         "--base-url",
@@ -178,8 +178,8 @@ async def main_async() -> None:
     else:
         print("✅ vLLM 伺服器就緒")
 
-    wav_dir = Path("wav")
-    data_dir = Path("data")
+    wav_dir = Path("data/audio/wav")
+    data_dir = Path("data/raw")
     data_dir.mkdir(parents=True, exist_ok=True)
 
     migration_summary = migrate_legacy_outputs(

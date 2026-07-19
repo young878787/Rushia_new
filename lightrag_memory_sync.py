@@ -1,6 +1,6 @@
 """Sync Rushia memory artifacts into a local LightRAG server.
 
-The source of truth remains data_memory/index/*.json. This script only creates
+The source of truth remains data/memory/index/*.json. This script only creates
 read-model documents for LightRAG and can reset LightRAG before re-importing.
 """
 
@@ -423,7 +423,7 @@ def add_common_api_args(parser: argparse.ArgumentParser) -> None:
 
 
 def add_payload_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--index-dir", default="data_memory/index", help="Path to data_memory index artifacts")
+    parser.add_argument("--index-dir", default="data/memory/index", help="Path to data/memory index artifacts")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="Where to write the generated payload")
     parser.add_argument(
         "--projection-mode",
@@ -449,7 +449,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_payload_args(export_parser)
     export_parser.set_defaults(func=command_export)
 
-    import_parser = subparsers.add_parser("import", help="Import data_memory projection into LightRAG")
+    import_parser = subparsers.add_parser("import", help="Import data/memory projection into LightRAG")
     add_common_api_args(import_parser)
     add_payload_args(import_parser)
     import_parser.add_argument("--dry-run", action="store_true", help="Build payload without API import")
@@ -462,7 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
     reset_parser.add_argument("--clear-cache", action="store_true", help="Also clear LightRAG LLM cache")
     reset_parser.set_defaults(func=command_reset)
 
-    refresh_parser = subparsers.add_parser("refresh", help="Reset LightRAG, then import data_memory projection")
+    refresh_parser = subparsers.add_parser("refresh", help="Reset LightRAG, then import data/memory projection")
     add_common_api_args(refresh_parser)
     add_payload_args(refresh_parser)
     refresh_parser.add_argument("--yes", action="store_true", help="Required for destructive reset")

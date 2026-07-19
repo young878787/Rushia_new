@@ -74,7 +74,7 @@ def _input_identity(input_dir: str | Path, category: str | None) -> dict[str, st
     raw = Path(input_dir)
     if raw.is_absolute():
         # The leaf distinguishes named logical sources (for example
-        # ``data_cleaned``) while remaining independent from a workstation's
+        # ``data/cleaned``) while remaining independent from a workstation's
         # absolute path.  A relative CLI value can retain its full logical
         # hierarchy because it is already portable.
         logical_input_dir = raw.name or "."

@@ -7,12 +7,15 @@ from pathlib import Path
 import re
 
 
-DEFAULT_DATASET_ROOT = Path("data_memory") / "evaluation"
-DEFAULT_WORKSPACE_ROOT = Path("rushia_rag_eval") / "workspace"
+DEFAULT_DATASET_ROOT = Path("data") / "rag_eval" / "datasets"
+DEFAULT_WORKSPACE_ROOT = Path("data") / "rag_eval" / "workspace"
 DEFAULT_REPORT_ROOT = Path("reports") / "rag_eval"
 
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _PROHIBITED_ROOT_PARTS = (
+    ("data", "memory", "index"),
+    ("data", "cleaned"),
+    ("data", "translated"),
     ("data_memory", "index"),
     ("data_cleaned",),
     ("data_translated",),
@@ -110,9 +113,9 @@ def assert_safe_write_path(path: str | Path, allowed_root: str | Path) -> Path:
 class EvaluationPaths:
     """Base roots for all dataset and transient generation workspaces.
 
-    ``dataset_root`` is normally ``data_memory/evaluation`` and is explicitly
-    permitted.  It is a benchmark-only dataset root, not the canonical index.
-    ``workspace_root`` is normally ``rushia_rag_eval/workspace``.
+    ``dataset_root`` is normally ``data/rag_eval/datasets`` and is a
+    benchmark-only dataset root, not the canonical memory index.
+    ``workspace_root`` is normally ``data/rag_eval/workspace``.
     """
 
     dataset_root: Path
@@ -149,13 +152,11 @@ class EvaluationPaths:
 
 
 def _safe_dataset_root(root: str | Path) -> Path:
-    """Allow only the dedicated ``data_memory/evaluation`` canonical subroot."""
+    """Resolve the dedicated benchmark dataset root outside canonical read models."""
     resolved_root = _resolved(root)
     if is_prohibited_write_path(resolved_root):
         raise PathSafetyError(f"canonical root is not a benchmark write target: {root!s}")
 
-    # ``data_memory/evaluation`` is intentionally legal.  It does not match
-    # the forbidden ``data_memory/index`` rule above.
     return resolved_root
 
 
