@@ -101,6 +101,8 @@ class QuestionWorkflowTests(unittest.TestCase):
                     "4",
                     "--workspace-root",
                     str(workspace_root),
+                    "--log-root",
+                    str(root / "logs"),
                     "--input-dir",
                     str(input_dir),
                     "--translated-input-dir",
@@ -131,6 +133,8 @@ class QuestionWorkflowTests(unittest.TestCase):
                         "spike",
                         "--workspace-root",
                         str(workspace_root),
+                        "--log-root",
+                        str(root / "logs"),
                         "--pair-drafts",
                         str(pair_file),
                     ]
@@ -139,7 +143,7 @@ class QuestionWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(len((current / "translations.draft.jsonl").read_text(encoding="utf-8").splitlines()), 4)
             self.assertEqual(
-                question_main(["validate", "--dataset-id", "spike", "--workspace-root", str(workspace_root)]),
+                question_main(["validate", "--dataset-id", "spike", "--workspace-root", str(workspace_root), "--log-root", str(root / "logs")]),
                 0,
             )
             validation = json.loads((current / "validation_report.json").read_text(encoding="utf-8"))
@@ -162,6 +166,8 @@ class QuestionWorkflowTests(unittest.TestCase):
                         "spike",
                         "--workspace-root",
                         str(workspace_root),
+                        "--log-root",
+                        str(root / "logs"),
                         "--dataset-root",
                         str(dataset_root),
                     ]
@@ -173,6 +179,12 @@ class QuestionWorkflowTests(unittest.TestCase):
             self.assertEqual(len(cases), 8)
             self.assertEqual(manifest["status"], "frozen")
             self.assertTrue((frozen / "question_pairs.approved.jsonl").is_file())
+            question_log = root / "logs" / "question_generation" / "spike" / "gen-001"
+            events = [json.loads(line) for line in (question_log / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([event["sequence"] for event in events], list(range(1, len(events) + 1)))
+            self.assertEqual(events[-1]["command"], "freeze")
+            self.assertEqual(events[-1]["state"], "succeeded")
+            self.assertTrue((question_log / "status.json").is_file())
 
     def test_freeze_allows_global_pair_without_optional_link(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -201,6 +213,8 @@ class QuestionWorkflowTests(unittest.TestCase):
                         "2",
                         "--workspace-root",
                         str(workspace_root),
+                        "--log-root",
+                        str(root / "logs"),
                         "--input-dir",
                         str(input_dir),
                         "--translated-input-dir",
@@ -227,6 +241,8 @@ class QuestionWorkflowTests(unittest.TestCase):
                         "spike",
                         "--workspace-root",
                         str(workspace_root),
+                        "--log-root",
+                        str(root / "logs"),
                         "--pair-drafts",
                         str(pair_file),
                     ]
@@ -241,6 +257,8 @@ class QuestionWorkflowTests(unittest.TestCase):
                         "spike",
                         "--workspace-root",
                         str(workspace_root),
+                        "--log-root",
+                        str(root / "logs"),
                         "--dataset-root",
                         str(dataset_root),
                     ]
@@ -341,6 +359,53 @@ class QuestionWorkflowTests(unittest.TestCase):
         evidence["text_sha256"] = "0" * 64
         errors = validate_evidence_provenance([{"question_pair_id": "pair-001", "evidence": [evidence]}], snapshot)
         self.assertIn("text_sha256 does not match frozen source segment", errors[0])
+
+    def test_question_equal_to_frozen_evidence_is_a_validation_blocker(self) -> None:
+        source_text = "這是一段原始證據"
+        translated_text = "這是一段繁中證據"
+        source_path = "雜談/a.json"
+        fingerprint = "f" * 64
+        snapshot = {
+            "input_manifest": {
+                "files": [
+                    {
+                        "source_relative_path": source_path,
+                        "input_fingerprint": fingerprint,
+                        "selected_segments": [{"segment_uid": "segment-001", "text": source_text}],
+                    }
+                ]
+            },
+            "translation_snapshot": {
+                "files": [
+                    {
+                        "source_relative_path": source_path,
+                        "selected_segments": [{"segment_uid": "segment-001", "zh_tw_text": translated_text}],
+                    }
+                ]
+            },
+        }
+        evidence = {
+            "evidence_id": "ev-001",
+            "source_relative_path": source_path,
+            "input_fingerprint": fingerprint,
+            "segment_uid": "segment-001",
+            "text_sha256": hashlib.sha256(source_text.encode("utf-8")).hexdigest(),
+        }
+        errors = validate_evidence_provenance(
+            [
+                {
+                    "question_pair_id": "pair-001",
+                    "evidence": [evidence],
+                    "questions": {
+                        "source_original": source_text,
+                        "translated_zh_tw": translated_text,
+                    },
+                }
+            ],
+            snapshot,
+        )
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(all("exactly equals frozen" in error for error in errors))
 
     @staticmethod
     def _write_source(path: Path, texts: list[str]) -> None:

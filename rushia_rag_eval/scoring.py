@@ -343,6 +343,15 @@ def _error_type(value: Any) -> str:
     return "runtime_error"
 
 
+def _schema_error_category(message: str) -> str:
+    normalized = message.casefold()
+    if "unknown slot" in normalized:
+        return "unknown_slot"
+    if "repeat" in normalized and "slot" in normalized:
+        return "duplicate_slot"
+    return "closed_slot_schema"
+
+
 def _declared_error(record: Mapping[str, Any]) -> Mapping[str, Any] | None:
     answer = record.get("answer")
     candidates: list[Any] = [record.get("error"), record.get("errors")]
@@ -472,6 +481,7 @@ def _failure_score(
     error_type: str,
     message: str,
     source_type: str | None = None,
+    source_category: str | None = None,
 ) -> dict[str, Any]:
     slot_scores: list[dict[str, Any]] = []
     for slot_value in pair_spec.get("slots", []):
@@ -501,6 +511,7 @@ def _failure_score(
             "type": error_type,
             "message": message,
             "source_type": source_type,
+            "source_category": source_category,
         },
         "slot_scores": slot_scores,
         "counts": dict(effective_counts),
@@ -530,12 +541,14 @@ def score_raw_record(record: Mapping[str, Any]) -> dict[str, Any]:
     declared = _declared_error(record)
     if declared is not None:
         source_type = declared.get("type") if isinstance(declared, Mapping) else None
+        source_category = declared.get("category") if isinstance(declared, Mapping) else None
         return _failure_score(
             pair_spec,
             metadata=metadata,
             error_type=_error_type(declared),
             message=str(declared.get("message", declared)) if isinstance(declared, Mapping) else str(declared),
             source_type=str(source_type) if source_type is not None else None,
+            source_category=str(source_category) if source_category is not None else None,
         )
 
     try:
@@ -546,6 +559,7 @@ def score_raw_record(record: Mapping[str, Any]) -> dict[str, Any]:
             metadata=metadata,
             error_type="parse_error",
             message=str(exc),
+            source_category="non_json_format",
         )
     except AnswerSchemaError as exc:
         return _failure_score(
@@ -553,6 +567,7 @@ def score_raw_record(record: Mapping[str, Any]) -> dict[str, Any]:
             metadata=metadata,
             error_type="schema_error",
             message=str(exc),
+            source_category=_schema_error_category(str(exc)),
         )
 
     try:
@@ -563,6 +578,7 @@ def score_raw_record(record: Mapping[str, Any]) -> dict[str, Any]:
             metadata=metadata,
             error_type="schema_error",
             message=str(exc),
+            source_category=_schema_error_category(str(exc)),
         )
 
 
@@ -681,6 +697,8 @@ def calculate_mode_lift(score_results: Sequence[Mapping[str, Any]]) -> list[dict
             "baseline_effective_f1": None,
             "comparison_effective_f1": None,
             "mode_lift": None,
+            "baseline_answer_contract": None,
+            "comparison_answer_contract": None,
         }
         if comparison_mode is None:
             item["reason"] = "suite_has_no_primary_graph_assisted_mode"
@@ -713,6 +731,17 @@ def calculate_mode_lift(score_results: Sequence[Mapping[str, Any]]) -> list[dict
             item["reason"] = "no_paired_case_results"
             lifts.append(item)
             continue
+        base_contract = _answer_contract_summary([base_map[case_id] for case_id in shared])
+        comparison_contract = _answer_contract_summary(
+            [comparison_map[case_id] for case_id in shared]
+        )
+        item["paired_case_count"] = len(shared)
+        item["baseline_answer_contract"] = base_contract
+        item["comparison_answer_contract"] = comparison_contract
+        if base_contract["status"] != "passed" or comparison_contract["status"] != "passed":
+            item["reason"] = "answer_contract_failure"
+            lifts.append(item)
+            continue
         base_summary = aggregate_score_results([base_map[case_id] for case_id in shared])
         comparison_summary = aggregate_score_results(
             [comparison_map[case_id] for case_id in shared]
@@ -722,7 +751,6 @@ def calculate_mode_lift(score_results: Sequence[Mapping[str, Any]]) -> list[dict
         item.update(
             {
                 "status": "scorable",
-                "paired_case_count": len(shared),
                 "baseline_effective_f1": baseline_f1,
                 "comparison_effective_f1": comparison_f1,
                 "mode_lift": comparison_f1 - baseline_f1,
@@ -1069,13 +1097,18 @@ def calculate_readiness(
 
 def _error_taxonomy(score_results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     counts: Counter[str] = Counter()
+    categories: Counter[str] = Counter()
     for result in score_results:
         error = result.get("error")
         if isinstance(error, Mapping):
             counts[str(error.get("type", "runtime_error"))] += 1
+            category = error.get("source_category")
+            if isinstance(category, str) and category:
+                categories[category] += 1
     return {
         "total": sum(counts.values()),
         "counts": dict(sorted(counts.items())),
+        "categories": dict(sorted(categories.items())),
     }
 
 
@@ -1092,6 +1125,65 @@ def _answer_scoreability(score_results: Sequence[Mapping[str, Any]]) -> dict[str
     else:
         status = "partial"
     return {"status": status, "total": total, "scorable": scorable, "not_scorable": total - scorable}
+
+
+def _answer_contract_summary(score_results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Separate endpoint/format/schema availability from semantic F1."""
+
+    total = len(score_results)
+    scorable = sum(
+        result.get("scoreability", {}).get("status") == "scorable"
+        for result in score_results
+    )
+    error_types = Counter(
+        str(error.get("type", "runtime_error"))
+        for result in score_results
+        for error in [result.get("error")]
+        if isinstance(error, Mapping)
+    )
+    parse_errors = error_types.get("parse_error", 0)
+    schema_errors = error_types.get("schema_error", 0)
+    if not total:
+        status = "not_scorable"
+        reason = "no_case_results"
+    elif scorable == total:
+        status = "passed"
+        reason = None
+    elif scorable == 0 and parse_errors + schema_errors == total:
+        status = "failed"
+        reason = "answer_contract_failure"
+    else:
+        status = "partial"
+        reason = "one_or_more_answer_contract_failures"
+    return {
+        "status": status,
+        "reason": reason,
+        "total": total,
+        "parse_success": total - parse_errors,
+        "schema_success": scorable,
+        "format_error": parse_errors,
+        "schema_error": schema_errors,
+    }
+
+
+def _endpoint_summary(raw_records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Reconcile persisted transport traces without inferring semantic quality."""
+
+    result: dict[str, Any] = {}
+    for field in ("retrieval", "answer"):
+        statuses: Counter[str] = Counter()
+        for record in raw_records:
+            trace = record.get(field)
+            if isinstance(trace, Mapping):
+                statuses[str(trace.get("status", "unknown"))] += 1
+        total = sum(statuses.values())
+        result[field] = {
+            "total": total,
+            "success": statuses.get("success", 0),
+            "error": statuses.get("error", 0),
+            "status_counts": dict(sorted(statuses.items())),
+        }
+    return result
 
 
 def score_records(raw_records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -1112,16 +1204,20 @@ def score_records(raw_records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         "overall": None,
     }
     readiness = calculate_readiness(score_results, evidence)
+    answer_contract = _answer_contract_summary(score_results)
     return {
         "record_type": "score_summary",
         "case_result_count": len(score_results),
         "answer": answer,
+        "endpoint_status": _endpoint_summary(raw),
+        "answer_contract": answer_contract,
         "by_track_suite_mode": _group_summaries(score_results),
         "mode_lift": calculate_mode_lift(score_results),
         "evidence": evidence,
         "error_taxonomy": _error_taxonomy(score_results),
         "scoreability": {
             "answer": _answer_scoreability(score_results),
+            "answer_contract": {"status": answer_contract["status"], "reason": answer_contract["reason"]},
             "evidence": {"status": evidence["status"], "reason": evidence.get("reason")},
             "readiness": {"status": readiness["status"], "reason_codes": readiness.get("reason_codes", [])},
         },

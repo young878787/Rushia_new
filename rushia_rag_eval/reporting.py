@@ -73,10 +73,23 @@ def render_summary_markdown(summary: Mapping[str, Any]) -> str:
     effective = _summary_metrics(summary, "effective")
     lines = ["# LightRAG RAG benchmark summary", ""]
     lines.append(f"- Case results: {summary.get('case_result_count', 0)}")
+    if isinstance(summary.get("evaluation_scope"), str):
+        lines.append(f"- Evaluation scope: `{summary['evaluation_scope']}`")
     lines.append(
         "- Answer scoreability: "
         f"`{summary.get('scoreability', {}).get('answer', {}).get('status', 'not_scorable')}`"
     )
+    answer_contract = summary.get("answer_contract")
+    if isinstance(answer_contract, Mapping):
+        lines.append(
+            "- Answer contract: "
+            f"`{answer_contract.get('status', 'not_scorable')}`"
+            + (
+                f" ({answer_contract.get('reason')})"
+                if answer_contract.get("reason")
+                else ""
+            )
+        )
     lines.append(
         "- Evidence scoreability: "
         f"`{summary.get('scoreability', {}).get('evidence', {}).get('status', 'not_scorable')}`"
@@ -93,6 +106,25 @@ def render_summary_markdown(summary: Mapping[str, Any]) -> str:
             f"| {metric} | {_metric_text(conditional_value)} | {_metric_text(effective_value)} |"
         )
 
+    endpoints = summary.get("endpoint_status")
+    if isinstance(endpoints, Mapping):
+        lines.extend(["", "## Endpoint and answer-contract gates", ""])
+        for endpoint in ("retrieval", "answer"):
+            value = endpoints.get(endpoint)
+            if isinstance(value, Mapping):
+                lines.append(
+                    f"- {endpoint}: `{value.get('success', 0)}/{value.get('total', 0)}` endpoint success"
+                )
+        if isinstance(answer_contract, Mapping):
+            lines.append(
+                "- Answer parse success: "
+                f"`{answer_contract.get('parse_success', 0)}/{answer_contract.get('total', 0)}`"
+            )
+            lines.append(
+                "- Answer schema success: "
+                f"`{answer_contract.get('schema_success', 0)}/{answer_contract.get('total', 0)}`"
+            )
+
     evidence = summary.get("evidence")
     if isinstance(evidence, Mapping):
         lines.extend(["", "## Evidence", ""])
@@ -108,17 +140,18 @@ def render_summary_markdown(summary: Mapping[str, Any]) -> str:
 
     lifts = summary.get("mode_lift")
     if isinstance(lifts, Sequence) and not isinstance(lifts, (str, bytes)):
-        lines.extend(["", "## Mode lift", "", "| Track | Suite | Comparison | Effective F1 lift | Status |", "|---|---|---|---:|---|"])
+        lines.extend(["", "## Mode lift", "", "| Track | Suite | Comparison | Effective F1 lift | Status | Reason |", "|---|---|---|---:|---|---|"])
         for lift in lifts:
             if not isinstance(lift, Mapping):
                 continue
             lines.append(
-                "| {track} | {suite} | {comparison} | {value} | {status} |".format(
+                "| {track} | {suite} | {comparison} | {value} | {status} | {reason} |".format(
                     track=lift.get("track", "unknown"),
                     suite=lift.get("suite", "unknown"),
                     comparison=lift.get("comparison_mode", "n/a"),
                     value=_metric_text(lift.get("mode_lift")),
                     status=lift.get("status", "not_scorable"),
+                    reason=lift.get("reason") or "",
                 )
             )
 
@@ -129,6 +162,9 @@ def render_summary_markdown(summary: Mapping[str, Any]) -> str:
         if isinstance(counts, Mapping) and counts:
             for error_type, count in counts.items():
                 lines.append(f"- `{error_type}`: {count}")
+            categories = taxonomy.get("categories")
+            if isinstance(categories, Mapping) and categories:
+                lines.append("- categories: " + ", ".join(f"`{name}`={count}" for name, count in categories.items()))
         else:
             lines.append("- none")
 
@@ -183,6 +219,14 @@ def write_run_reports(
         write_lossless_jsonl(raw_path, rows)
 
     summary = score_records(rows)
+    manifest_path = root / "run_manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            manifest = None
+        if isinstance(manifest, Mapping) and isinstance(manifest.get("evaluation_scope"), str):
+            summary["evaluation_scope"] = manifest["evaluation_scope"]
     computed_scores = summary.get("score_results", [])
     # Do not trust caller-provided scores as a report truth source.  Keeping the
     # parameter lets the runner stream work while this function remains a pure
@@ -199,4 +243,3 @@ def write_run_reports(
 # Friendly aliases for CLI integration.
 report_run = write_run_reports
 rescore_run = load_and_rescore
-

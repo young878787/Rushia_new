@@ -526,6 +526,12 @@ class LightRAGClient:
             raise OpenAPISchemaError(
                 f"QueryRequest.mode must be one of {sorted(contract.modes)}; got {mode!r}"
             )
+        if "user_prompt" in payload:
+            user_prompt = payload["user_prompt"]
+            if not isinstance(user_prompt, str) or not user_prompt.strip():
+                raise OpenAPISchemaError("QueryRequest.user_prompt must be a non-empty string")
+        if "only_need_prompt" in payload and not isinstance(payload["only_need_prompt"], bool):
+            raise OpenAPISchemaError("QueryRequest.only_need_prompt must be a boolean")
         # The validated value is sent to LightRAG.  Secret redaction belongs to
         # persisted diagnostics, not the request path: ``max_total_tokens`` is
         # a normal integer setting whose name happens to contain "token".

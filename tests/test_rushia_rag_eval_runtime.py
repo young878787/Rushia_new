@@ -11,12 +11,14 @@ from urllib.parse import urlsplit
 
 from rushia_rag_eval.benchmark_cli import (
     _RunProgressSink,
+    _full_baseline_review_status,
     build_parser,
     command_run,
     command_score,
     load_frozen_cases,
 )
 from rushia_rag_eval.crosswalk import build_crosswalk
+from rushia_rag_eval.execution_log import ExecutionLogSink
 from rushia_rag_eval.lightrag_client import (
     EndpointNotAllowedError,
     LightRAGClient,
@@ -42,6 +44,8 @@ def _openapi() -> dict[str, object]:
         "include_references": {"type": "boolean"},
         "include_chunk_content": {"type": "boolean"},
         "stream": {"type": "boolean"},
+        "user_prompt": {"type": "string"},
+        "only_need_prompt": {"type": "boolean"},
     }
     return {"openapi": "3.1.0", "components": {"schemas": {"QueryRequest": {"type": "object", "required": ["query"], "properties": fields}}}}
 
@@ -92,6 +96,14 @@ class _QueryClient:
 
     def query(self, payload: dict[str, object]) -> ClientResponse:
         self.calls.append(("answer", dict(payload)))
+        if payload.get("only_need_prompt"):
+            return ClientResponse(
+                "POST",
+                "/query",
+                200,
+                {"prompt": f"Context:\\n{payload['query']}\\n{payload['user_prompt']}"},
+                1.0,
+            )
         return ClientResponse(
             "POST",
             "/query",
@@ -134,6 +146,14 @@ class _BenchmarkClient(_QueryClient):
 
     def query(self, payload: dict[str, object]) -> ClientResponse:
         self.calls.append(("answer", dict(payload)))
+        if payload.get("only_need_prompt"):
+            return ClientResponse(
+                "POST",
+                "/query",
+                200,
+                {"prompt": f"Context:\\n{payload['query']}\\n{payload['user_prompt']}"},
+                1.0,
+            )
         return ClientResponse(
             "POST",
             "/query",
@@ -148,6 +168,24 @@ class _BenchmarkClient(_QueryClient):
 
 
 class RushiaRagEvalRuntimeTests(unittest.TestCase):
+    def test_full_baseline_review_status_is_informational(self) -> None:
+        cases = [
+            {"question_pair_id": f"pair-{index:03d}"}
+            for index in range(60)
+        ]
+        with TemporaryDirectory() as temp_dir:
+            dataset_dir = Path(temp_dir)
+            decisions_path = dataset_dir / "question_review_decisions.json"
+            decisions_path.write_text(
+                json.dumps({"decisions": [], "review_status": "skipped"}),
+                encoding="utf-8",
+            )
+            status = _full_baseline_review_status(dataset_dir, cases)
+
+        self.assertEqual(status["status"], "skipped")
+        self.assertEqual(status["pair_count"], 60)
+        self.assertEqual(status["decision_count"], 0)
+
     def test_client_rejects_mutation_and_public_openapi_escape(self) -> None:
         opener = _FakeOpener({})
         client = LightRAGClient("http://unit.test", opener=opener)
@@ -353,11 +391,12 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
         self.assertEqual(run.summary["success_count"], 1)
         self.assertEqual([name for name, _payload in client.calls], ["data", "answer"])
         self.assertEqual(client.calls[0][1]["query"], case["question"])
-        answer_query = client.calls[1][1]["query"]
-        self.assertIn("Return exactly one valid JSON object", answer_query)
-        self.assertIn('"slot_id":"slot-1"', answer_query)
-        self.assertNotIn("accepted_values", answer_query)
-        self.assertNotIn("frozen-secret", answer_query)
+        self.assertEqual(client.calls[1][1]["query"], case["question"])
+        answer_prompt = client.calls[1][1]["user_prompt"]
+        self.assertIn("Return exactly one valid JSON object", answer_prompt)
+        self.assertIn('"slot_id":"slot-1"', answer_prompt)
+        self.assertNotIn("accepted_values", answer_prompt)
+        self.assertNotIn("frozen-secret", answer_prompt)
         self.assertEqual(client.calls[1][1]["response_type"], "Valid JSON object only")
         record = run.records[0]
         self.assertEqual(record["retrieval"]["references"], ["retrieval-ref"])
@@ -438,6 +477,28 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
         self.assertIn("1/3", stream.getvalue())
         self.assertIn("heartbeat", stream.getvalue())
 
+    def test_no_progress_still_writes_persistent_lifecycle_log(self) -> None:
+        snapshot = {
+            "state": "completed",
+            "total_case_mode_runs": 1,
+            "completed_case_mode_runs": 1,
+            "elapsed_seconds": 1.0,
+            "summary": {"success_count": 1, "partial_count": 0, "failed_count": 0},
+            "latest_completed": {"case_id": "case-1", "mode": "naive", "endpoint_calls": []},
+        }
+        with TemporaryDirectory() as temp_dir, patch("sys.stderr", StringIO()):
+            root = Path(temp_dir)
+            execution_log = ExecutionLogSink(
+                log_root=root / "logs",
+                pipeline="benchmark_run",
+                dataset_id="spike",
+                execution_id="run-001",
+                command="run",
+            )
+            _RunProgressSink(root / "run_progress.json", enabled=False, execution_log=execution_log)(snapshot)
+            events = (root / "logs" / "benchmark_runs" / "spike" / "run-001" / "events.jsonl").read_text(encoding="utf-8")
+            self.assertIn('"state": "completed"', events)
+
     def test_runner_uses_strict_json_parser_and_frozen_pair_spec(self) -> None:
         pair_spec = {
             "intent": "測試封閉欄位",
@@ -512,7 +573,7 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
             )
             parser = build_parser()
             run_args = parser.parse_args(
-                ["run", "--dataset-dir", str(dataset_dir), "--output-dir", str(output_dir), "--memory-root", str(root / "none")]
+                ["run", "--dataset-dir", str(dataset_dir), "--output-dir", str(output_dir), "--memory-root", str(root / "none"), "--log-root", str(root / "logs")]
             )
             fake_client = _BenchmarkClient()
             with patch("rushia_rag_eval.benchmark_cli._client", return_value=fake_client):
@@ -529,10 +590,17 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
             self.assertEqual(readiness["probe_count"], 2)
             self.assertEqual(
                 [name for name, _payload in fake_client.calls],
-                ["data", "data", "data", "answer", "data", "answer", "data", "answer", "data", "answer"],
+                ["data", "data", "answer", "answer", "data", "answer", "data", "answer", "data", "answer", "data", "answer"],
             )
+            log_dir = root / "logs" / "benchmark_runs" / "adhoc" / "adhoc"
+            events = [json.loads(line) for line in (log_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([event["sequence"] for event in events], list(range(1, len(events) + 1)))
+            self.assertEqual(events[-1]["state"], "succeeded")
+            provider_calls = [json.loads(line) for line in (log_dir / "provider_calls.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual({call["endpoint"] for call in provider_calls}, {"/query/data", "/query"})
+            self.assertNotIn("accepted_values", json.dumps(provider_calls, ensure_ascii=False))
 
-            score_args = parser.parse_args(["score", "--output-dir", str(output_dir)])
+            score_args = parser.parse_args(["score", "--output-dir", str(output_dir), "--log-root", str(root / "logs")])
             score_result = command_score(score_args)
             self.assertEqual(score_result.code, 0)
             self.assertTrue((output_dir / "score_results.jsonl").exists())
@@ -554,7 +622,7 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
                 json.dumps(pair, ensure_ascii=False) + "\n", encoding="utf-8"
             )
             parser = build_parser()
-            run_args = parser.parse_args(["run", "--dataset-dir", str(dataset_dir), "--output-dir", str(output_dir)])
+            run_args = parser.parse_args(["run", "--dataset-dir", str(dataset_dir), "--output-dir", str(output_dir), "--log-root", str(root / "logs")])
             fake_client = _BenchmarkClient()
 
             def fail_retrieval(_payload: dict[str, object]) -> ClientResponse:

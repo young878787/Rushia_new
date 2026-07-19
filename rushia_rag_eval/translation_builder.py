@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-from typing import Any, Protocol
+import time
+from typing import Any, Callable, Mapping, Protocol
 
 from .dataset_builder import validate_draft_pairs
 
@@ -13,12 +14,16 @@ class JsonCandidateClient(Protocol):
     def chat_json(self, messages: list[dict[str, str]], *, max_tokens: int = 4096) -> dict[str, Any]: ...
 
 
+ProviderCallback = Callable[[Mapping[str, Any]], None]
+
+
 def generate_question_candidate(
     client: JsonCandidateClient,
     *,
     question_pair_id: str,
     suite: str,
     evidence: list[dict[str, Any]],
+    provider_callback: ProviderCallback | None = None,
 ) -> dict[str, Any]:
     """依原文 evidence 建立共用 pair spec 與原文題面草稿。"""
 
@@ -65,7 +70,34 @@ def generate_question_candidate(
     ]
     last_issues: list[str] = []
     for attempt in range(4):
-        response = client.chat_json(messages, max_tokens=4096)
+        started = time.perf_counter()
+        try:
+            response = client.chat_json(messages, max_tokens=4096)
+        except Exception as exc:
+            if provider_callback is not None:
+                provider_callback(
+                    {
+                        "provider": "opencode",
+                        "model": client.model,
+                        "purpose": "source_question_candidate",
+                        "attempt": attempt + 1,
+                        "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+                        "status": "error",
+                        "error_type": exc.__class__.__name__,
+                    }
+                )
+            raise
+        if provider_callback is not None:
+            provider_callback(
+                {
+                    "provider": "opencode",
+                    "model": client.model,
+                    "purpose": "source_question_candidate",
+                    "attempt": attempt + 1,
+                    "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+                    "status": "success",
+                }
+            )
         candidate = {
             "question_pair_id": question_pair_id,
             "suite": suite,
@@ -104,6 +136,7 @@ def generate_translation_draft(
     source_question: str,
     pair_spec: dict[str, Any],
     translated_evidence: list[dict[str, Any]],
+    provider_callback: ProviderCallback | None = None,
 ) -> dict[str, Any]:
     """依翻譯後 evidence 產生繁中題面；絕不只翻譯原文題面。"""
 
@@ -113,8 +146,10 @@ def generate_translation_draft(
         raise ValueError("pair_spec is required")
     if not translated_evidence:
         raise ValueError("translated_evidence is required")
-    response = client.chat_json(
-        [
+    started = time.perf_counter()
+    try:
+        response = client.chat_json(
+            [
             {
                 "role": "system",
                 "content": (
@@ -137,9 +172,34 @@ def generate_translation_draft(
                     ensure_ascii=False,
                 ),
             },
-        ],
-        max_tokens=2048,
-    )
+            ],
+            max_tokens=2048,
+        )
+    except Exception as exc:
+        if provider_callback is not None:
+            provider_callback(
+                {
+                    "provider": "opencode",
+                    "model": client.model,
+                    "purpose": "translated_question_candidate",
+                    "attempt": 1,
+                    "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+                    "status": "error",
+                    "error_type": exc.__class__.__name__,
+                }
+            )
+        raise
+    if provider_callback is not None:
+        provider_callback(
+            {
+                "provider": "opencode",
+                "model": client.model,
+                "purpose": "translated_question_candidate",
+                "attempt": 1,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+                "status": "success",
+            }
+        )
     translated_question = str(response.get("translated_question") or "").strip()
     if not translated_question:
         raise ValueError("Translation candidate missing translated_question")

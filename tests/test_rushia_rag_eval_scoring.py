@@ -157,6 +157,28 @@ class RushiaRagEvalScoringTests(unittest.TestCase):
         }
         self.assertEqual(score_raw_record(direct_answer_record)["effective_metrics"]["f1"], 1.0)
 
+    def test_systemic_answer_contract_failure_blocks_mode_lift(self):
+        pair_spec = self._pair_spec("scalar", ["allowed"])
+        naive = self._record(
+            pair_spec,
+            ["allowed"],
+            mode="naive",
+            raw_response="plain answer instead of JSON",
+        )
+        mixed = self._record(
+            pair_spec,
+            ["allowed"],
+            mode="mix",
+            raw_response="another plain answer instead of JSON",
+        )
+        summary = score_records([naive, mixed])
+        self.assertEqual(summary["answer_contract"]["status"], "failed")
+        self.assertEqual(summary["answer_contract"]["parse_success"], 0)
+        lift = summary["mode_lift"][0]
+        self.assertEqual(lift["status"], "not_scorable")
+        self.assertEqual(lift["reason"], "answer_contract_failure")
+        self.assertIsNone(lift["mode_lift"])
+
     def test_readiness_requires_exactly_sixty_pairs_and_all_components(self):
         pair_spec = self._pair_spec("scalar", ["allowed"])
         records = []

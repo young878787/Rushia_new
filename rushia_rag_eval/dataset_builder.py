@@ -178,7 +178,7 @@ def validate_evidence_provenance(
     files = manifest.get("files") if isinstance(manifest, dict) else None
     if not isinstance(files, list):
         return ["source snapshot has no input_manifest.files"]
-    source_index: dict[tuple[str, str, str], str] = {}
+    source_index: dict[tuple[str, str, str], tuple[str, str]] = {}
     for file_item in files:
         if not isinstance(file_item, dict):
             continue
@@ -191,7 +191,25 @@ def validate_evidence_provenance(
             text = segment.get("text")
             if not source_path or not fingerprint or not segment_uid or not isinstance(text, str):
                 continue
-            source_index[(source_path, fingerprint, segment_uid)] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            source_index[(source_path, fingerprint, segment_uid)] = (
+                hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                text,
+            )
+
+    translated_index: dict[tuple[str, str], str] = {}
+    translation_snapshot = source_snapshot.get("translation_snapshot") if isinstance(source_snapshot, dict) else None
+    if isinstance(translation_snapshot, dict):
+        for file_item in translation_snapshot.get("files", []):
+            if not isinstance(file_item, dict):
+                continue
+            source_path = str(file_item.get("source_relative_path") or "")
+            for segment in file_item.get("selected_segments", []):
+                if not isinstance(segment, dict):
+                    continue
+                segment_uid = str(segment.get("segment_uid") or "")
+                translated_text = segment.get("zh_tw_text")
+                if source_path and segment_uid and isinstance(translated_text, str):
+                    translated_index[(source_path, segment_uid)] = translated_text
 
     errors: list[str] = []
     for pair_index, pair in enumerate(pairs):
@@ -207,13 +225,41 @@ def validate_evidence_provenance(
                 str(item.get("input_fingerprint") or ""),
                 str(item.get("segment_uid") or ""),
             )
-            expected_text_hash = source_index.get(key)
+            source_entry = source_index.get(key)
             actual_text_hash = str(item.get("text_sha256") or "")
             evidence_id = str(item.get("evidence_id") or evidence_index)
-            if expected_text_hash is None:
+            if source_entry is None:
                 errors.append(f"{pair_id}.evidence[{evidence_id}]: not found in frozen source snapshot")
-            elif actual_text_hash != expected_text_hash:
+            elif actual_text_hash != source_entry[0]:
                 errors.append(f"{pair_id}.evidence[{evidence_id}]: text_sha256 does not match frozen source segment")
+        questions = pair.get("questions")
+        if not isinstance(questions, dict) or not isinstance(evidence, list):
+            continue
+        for track, question in questions.items():
+            if track not in QUESTION_TRACKS or not isinstance(question, str):
+                continue
+            for item in evidence:
+                if not isinstance(item, dict):
+                    continue
+                source_entry = source_index.get(
+                    (
+                        str(item.get("source_relative_path") or ""),
+                        str(item.get("input_fingerprint") or ""),
+                        str(item.get("segment_uid") or ""),
+                    )
+                )
+                evidence_text = source_entry[1] if source_entry is not None else None
+                if track == "source_original" and evidence_text is not None and question == evidence_text:
+                    errors.append(
+                        f"{pair_id}.{track}: question exactly equals frozen evidence text {item.get('evidence_id', '')!r}"
+                    )
+                translated_text = translated_index.get(
+                    (str(item.get("source_relative_path") or ""), str(item.get("segment_uid") or ""))
+                )
+                if track == "translated_zh_tw" and translated_text is not None and question == translated_text:
+                    errors.append(
+                        f"{pair_id}.{track}: question exactly equals frozen translated evidence text {item.get('evidence_id', '')!r}"
+                    )
     return errors
 
 

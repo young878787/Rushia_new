@@ -27,6 +27,18 @@ DEFAULT_MODES_BY_SUITE: dict[str, tuple[str, ...]] = {
     "global_cross_source": ("naive", "global", "mix"),
 }
 
+ANSWER_CONTRACT_VERSION = "closed_slot_json.v1"
+ANSWER_RESPONSE_TYPE = "Valid JSON object only"
+_ANSWER_USER_PROMPT_TEMPLATE = (
+    "Return exactly one valid JSON object and no Markdown or surrounding prose. "
+    'The object must have the shape {{"answer_text":"readable answer",'
+    '"answers":[{{"slot_id":"declared slot id","values":[],"reference_ids":[]}}]}}. '
+    "Use JSON numbers for numeric values and JSON booleans for boolean values. "
+    "Include one answers[] entry for every declared slot; use an empty values array when unknown. "
+    "Use the provided material to answer the user's query. "
+    "Declared slots: {public_slots}"
+)
+
 
 @dataclass(frozen=True)
 class RunnerConfig:
@@ -98,8 +110,14 @@ def _question_text(case: Mapping[str, Any]) -> str:
     raise ValueError(f"case {_case_identifier(case)} is missing a non-empty question")
 
 
-def _structured_answer_query(question: str, pair_spec: Mapping[str, Any] | None) -> str:
-    """Add the public slot contract without exposing frozen gold values."""
+def answer_contract_template_sha256() -> str:
+    """Fingerprint the stable, public request template recorded in each run."""
+
+    return hashlib.sha256(_ANSWER_USER_PROMPT_TEMPLATE.encode("utf-8")).hexdigest()
+
+
+def build_answer_user_prompt(pair_spec: Mapping[str, Any] | None) -> str:
+    """Build a closed-slot contract without exposing frozen gold values."""
 
     slots = pair_spec.get("slots") if isinstance(pair_spec, Mapping) else None
     public_slots = []
@@ -114,16 +132,39 @@ def _structured_answer_query(question: str, pair_spec: Mapping[str, Any] | None)
                     "answer_type": slot.get("answer_type", pair_spec.get("answer_type")),
                 }
             )
+    if not public_slots:
+        raise ValueError("frozen pair_spec must declare at least one public answer slot")
     public_contract = json.dumps(public_slots, ensure_ascii=False, separators=(",", ":"))
-    return (
-        f"{question}\n\n"
-        "Return exactly one valid JSON object and no Markdown or surrounding prose. "
-        'The object must have the shape {"answer_text":"readable answer",'
-        '"answers":[{"slot_id":"declared slot id","values":[],"reference_ids":[]}]}. '
-        "Use JSON numbers for numeric values and JSON booleans for boolean values. "
-        "Include one answers[] entry for every declared slot; use an empty values array when unknown. "
-        f"Declared slots: {public_contract}"
-    )
+    return _ANSWER_USER_PROMPT_TEMPLATE.format(public_slots=public_contract)
+
+
+def build_answer_request_payload(
+    question: str,
+    pair_spec: Mapping[str, Any] | None,
+    *,
+    mode: str,
+    query_parameters: Mapping[str, Any],
+    only_need_prompt: bool = False,
+) -> dict[str, Any]:
+    """Keep retrieval semantics in ``query`` and generation rules in ``user_prompt``."""
+
+    payload = {
+        **dict(query_parameters),
+        "query": question,
+        "mode": mode,
+        "user_prompt": build_answer_user_prompt(pair_spec),
+        "response_type": ANSWER_RESPONSE_TYPE,
+    }
+    if only_need_prompt:
+        payload["only_need_prompt"] = True
+    return payload
+
+
+def answer_contract_metadata() -> dict[str, str]:
+    return {
+        "version": ANSWER_CONTRACT_VERSION,
+        "template_sha256": answer_contract_template_sha256(),
+    }
 
 
 def modes_for_case(case: Mapping[str, Any], config: RunnerConfig) -> tuple[str, ...]:
@@ -199,9 +240,13 @@ def parse_answer_payload(
         try:
             candidate = parse_unique_json_object(candidate)
         except JSONAnswerParseError as exc:
-            return None, {"type": "parse_error", "message": str(exc)}
+            return None, {"type": "parse_error", "category": "non_json_format", "message": str(exc)}
     if not isinstance(candidate, Mapping):
-        return None, {"type": "parse_error", "message": "answer has no standalone JSON object"}
+        return None, {
+            "type": "parse_error",
+            "category": "non_json_format",
+            "message": "answer has no standalone JSON object",
+        }
     parsed = dict(candidate)
     if not isinstance(parsed.get("answers"), list):
         return None, {"type": "schema_error", "message": "answer JSON is missing answers[]"}
@@ -214,7 +259,13 @@ def parse_answer_payload(
             if isinstance(validated, Mapping):
                 parsed = dict(validated)
         except Exception as exc:  # SchemaValidationError is intentionally optional at this boundary.
-            return None, {"type": "schema_error", "message": str(exc)}
+            message = str(exc)
+            category = "closed_slot_schema"
+            if "unknown slot_id" in message:
+                category = "unknown_slot"
+            elif "repeats slot_id" in message:
+                category = "duplicate_slot"
+            return None, {"type": "schema_error", "category": category, "message": message}
     return parsed, None
 
 
@@ -319,6 +370,13 @@ def _run_case_mode(
     try:
         question = _question_text(case)
         request_payload = {**dict(config.query_parameters), "query": question, "mode": mode}
+        pair_spec = case.get("pair_spec") if isinstance(case.get("pair_spec"), Mapping) else None
+        answer_payload = build_answer_request_payload(
+            question,
+            pair_spec,
+            mode=mode,
+            query_parameters=config.query_parameters,
+        )
     except Exception as exc:
         request_payload = {"mode": mode}
         api_key = getattr(client, "api_key", None)
@@ -330,12 +388,6 @@ def _run_case_mode(
         # Do not short-circuit: each endpoint is an independent probe and both
         # traces are necessary even if one endpoint fails.
         retrieval = _call_endpoint(client.query_data, "/query/data", request_payload, config)
-        pair_spec = case.get("pair_spec") if isinstance(case.get("pair_spec"), Mapping) else None
-        answer_payload = {
-            **request_payload,
-            "query": _structured_answer_query(question, pair_spec),
-            "response_type": "Valid JSON object only",
-        }
         answer = _call_endpoint(client.query, "/query", answer_payload, config)
         parsed_output = None
         parse_error = None
@@ -345,6 +397,7 @@ def _run_case_mode(
                 pair_spec=pair_spec,
             )
 
+    answer["answer_contract"] = answer_contract_metadata()
     answer["parsed_output"] = parsed_output
     answer["parsed_slots"] = parsed_output.get("answers") if isinstance(parsed_output, Mapping) else None
     answer["parse_error"] = parse_error
@@ -372,6 +425,7 @@ def _run_case_mode(
         "mode": mode,
         "mode_order": mode_order,
         "query_parameters": dict(config.query_parameters),
+        "answer_contract": answer_contract_metadata(),
         "pair_spec": dict(pair_spec) if pair_spec is not None else None,
         "gold_evidence": evidence if isinstance(evidence, list) else [],
         "retrieval": retrieval,
@@ -438,6 +492,7 @@ def _invalid_mode_record(
         "mode": "invalid_mode",
         "mode_order": 0,
         "query_parameters": dict(config.query_parameters),
+        "answer_contract": answer_contract_metadata(),
         "pair_spec": dict(pair_spec) if pair_spec is not None else None,
         "gold_evidence": evidence if isinstance(evidence, list) else [],
         "retrieval": retrieval,
@@ -525,6 +580,20 @@ def run_cases(
                         "track": latest.get("track"),
                         "mode": latest.get("mode"),
                         "run_status": latest.get("run_status"),
+                        "endpoint_calls": [
+                            {
+                                "endpoint": endpoint,
+                                "status": trace.get("status"),
+                                "attempt": trace.get("attempts"),
+                                "latency_ms": trace.get("elapsed_ms"),
+                                "http_status": trace.get("status_code"),
+                            }
+                            for endpoint, trace in (
+                                ("/query/data", latest.get("retrieval")),
+                                ("/query", latest.get("answer")),
+                            )
+                            if isinstance(trace, Mapping)
+                        ],
                     }
                     if latest is not None
                     else None
@@ -606,7 +675,7 @@ def write_run_artifacts(
     for record in run.records:
         common = {
             key: record.get(key)
-            for key in ("schema_version", "case_id", "question_pair_id", "track", "suite", "question", "mode", "mode_order", "run_status")
+            for key in ("schema_version", "case_id", "question_pair_id", "track", "suite", "question", "mode", "mode_order", "run_status", "answer_contract")
         }
         retrieval_records.append({"record_type": "retrieval_result", **common, "retrieval": record.get("retrieval")})
         answer_records.append({"record_type": "answer_result", **common, "answer": record.get("answer")})
@@ -630,9 +699,15 @@ def write_run_artifacts(
 
 
 __all__ = [
+    "ANSWER_CONTRACT_VERSION",
+    "ANSWER_RESPONSE_TYPE",
     "BenchmarkRun",
     "DEFAULT_MODES_BY_SUITE",
     "RunnerConfig",
+    "answer_contract_metadata",
+    "answer_contract_template_sha256",
+    "build_answer_request_payload",
+    "build_answer_user_prompt",
     "counterbalanced_modes",
     "modes_for_case",
     "parse_answer_payload",

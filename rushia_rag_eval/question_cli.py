@@ -11,7 +11,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Mapping
 
 from .dataset_builder import (
     QUESTION_TRACKS,
@@ -26,6 +26,7 @@ from .dataset_builder import (
     write_json,
     write_jsonl,
 )
+from .execution_log import ExecutionLogSink
 from .opencode_client import create_question_client_from_env
 from .path_config import DEFAULT_DATASET_ROOT, DEFAULT_WORKSPACE_ROOT, EvaluationPaths
 from .progress import TerminalProgressBar
@@ -122,6 +123,7 @@ def _add_workspace_arguments(parser: argparse.ArgumentParser, *, include_dataset
     parser.add_argument("--workspace-root", default=str(DEFAULT_WORKSPACE_ROOT))
     if include_dataset_root:
         parser.add_argument("--dataset-root", default=str(DEFAULT_DATASET_ROOT))
+    parser.add_argument("--log-root", default="logs/rag_eval", help="Persistent question-generation lifecycle log root")
 
 
 def _add_generation_arguments(parser: argparse.ArgumentParser, *, include_generation_id: bool) -> None:
@@ -129,6 +131,7 @@ def _add_generation_arguments(parser: argparse.ArgumentParser, *, include_genera
     if include_generation_id:
         parser.add_argument("--generation-id", required=True)
     parser.add_argument("--workspace-root", default=str(DEFAULT_WORKSPACE_ROOT))
+    parser.add_argument("--log-root", default="logs/rag_eval", help="Persistent question-generation lifecycle log root")
     _add_source_arguments(parser)
 
 
@@ -338,7 +341,11 @@ def _balanced_source_pairs(paths: list[str], *, count: int) -> list[tuple[str, s
 
 
 def _generated_candidate_pairs(
-    snapshot: dict[str, Any], *, requested_pair_count: int, progress_enabled: bool = True
+    snapshot: dict[str, Any],
+    *,
+    requested_pair_count: int,
+    progress_enabled: bool = True,
+    provider_callback: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Generate drafts only; global packs are candidates until human evidence-link review."""
 
@@ -372,6 +379,7 @@ def _generated_candidate_pairs(
                 question_pair_id=f"pair-local-{index:03d}",
                 suite="source_local",
                 evidence=[item],
+                provider_callback=provider_callback,
             )
             drafts.append(draft)
             translation_drafts.append(
@@ -381,6 +389,7 @@ def _generated_candidate_pairs(
                     source_question=draft["questions"]["source_original"],
                     pair_spec=draft["pair_spec"],
                     translated_evidence=[item],
+                    provider_callback=provider_callback,
                 )
             )
             progress.update(index, phase=f"local {index}/{local_count}")
@@ -394,6 +403,7 @@ def _generated_candidate_pairs(
                 question_pair_id=f"pair-global-{index:03d}",
                 suite="global_cross_source",
                 evidence=evidence_pack,
+                provider_callback=provider_callback,
             )
             drafts.append(draft)
             translation_drafts.append(
@@ -403,6 +413,7 @@ def _generated_candidate_pairs(
                     source_question=draft["questions"]["source_original"],
                     pair_spec=draft["pair_spec"],
                     translated_evidence=evidence_pack,
+                    provider_callback=provider_callback,
                 )
             )
             progress.update(local_count + index, phase=f"global {index}/{global_count}")
@@ -456,7 +467,11 @@ def _validate_bilingual_draft_completeness(
     return issues
 
 
-def _build_drafts(args: argparse.Namespace) -> dict[str, Any]:
+def _build_drafts(
+    args: argparse.Namespace,
+    *,
+    provider_callback: Callable[[Mapping[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     _, _, current = _current_workspace(args)
     manifest = _load_current_manifest(current)
     target = current / DRAFT_PAIRS_FILENAME
@@ -481,8 +496,10 @@ def _build_drafts(args: argparse.Namespace) -> dict[str, Any]:
             _load_current_snapshot(current),
             requested_pair_count=int(manifest["requested_pair_count"]),
             progress_enabled=not args.no_progress,
+            provider_callback=provider_callback,
         )
     issues = validate_draft_pairs(drafts)
+    issues.extend(validate_evidence_provenance(drafts, _load_current_snapshot(current)))
     issues.extend(
         _validate_bilingual_draft_completeness(
             drafts,
@@ -648,18 +665,85 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def execute(args: argparse.Namespace) -> dict[str, Any]:
-    if args.command == "new":
-        return _new_generation(args)
+def _question_execution_log(args: argparse.Namespace) -> ExecutionLogSink | None:
     if args.command == "source":
-        return _preview_source(args)
-    if args.command == "build":
-        return _build_drafts(args)
-    if args.command == "validate":
-        return _validate_current(args)
-    if args.command == "freeze":
-        return _freeze_current(args)
-    raise ValueError(f"Unsupported command: {args.command}")
+        return None
+    dataset_id = str(getattr(args, "dataset_id", "") or "adhoc")
+    generation_id = str(getattr(args, "generation_id", "") or "unknown")
+    if args.command != "new":
+        try:
+            _, _, current = _current_workspace(args)
+            generation_id = str(_load_current_manifest(current).get("generation_id") or generation_id)
+        except Exception:
+            pass
+    return ExecutionLogSink(
+        log_root=args.log_root,
+        pipeline="question_generation",
+        dataset_id=dataset_id,
+        execution_id=generation_id,
+        command=args.command,
+    )
+
+
+def execute(args: argparse.Namespace) -> dict[str, Any]:
+    execution_log = _question_execution_log(args)
+    if execution_log is not None:
+        execution_log.emit(state="started", phase=args.command)
+        if args.command == "build" and getattr(args, "generate_candidates", False):
+            execution_log.emit_provider_call(
+                provider="opencode",
+                purpose="candidate_generation",
+                attempt=1,
+                status="started",
+            )
+    try:
+        if args.command == "new":
+            result = _new_generation(args)
+        elif args.command == "source":
+            result = _preview_source(args)
+        elif args.command == "build":
+            result = _build_drafts(
+                args,
+                provider_callback=execution_log.emit_provider_call if execution_log is not None else None,
+            )
+        elif args.command == "validate":
+            result = _validate_current(args)
+        elif args.command == "freeze":
+            result = _freeze_current(args)
+        else:
+            raise ValueError(f"Unsupported command: {args.command}")
+    except Exception as exc:
+        if execution_log is not None:
+            execution_log.finish(
+                state="failed",
+                phase=args.command,
+                error={"type": exc.__class__.__name__, "message": str(exc)},
+            )
+        raise
+    if execution_log is not None:
+        counts = {
+            key: result[key]
+            for key in ("selected_count", "draft_pair_count", "pair_count", "case_count")
+            if key in result
+        }
+        if args.command == "build" and getattr(args, "generate_candidates", False):
+            execution_log.emit_provider_call(
+                provider="opencode",
+                purpose="candidate_generation",
+                attempt=1,
+                status="succeeded",
+            )
+        references = [str(value) for value in result.get("artifacts", {}).values()] if isinstance(result.get("artifacts"), dict) else []
+        for key in ("current_workspace", "draft_path", "review_template_path", "dataset_dir"):
+            if isinstance(result.get(key), str):
+                references.append(result[key])
+        execution_log.finish(
+            state="succeeded" if result.get("ok") else "blocked",
+            phase=args.command,
+            counts=counts,
+            artifact_refs=references,
+        )
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:

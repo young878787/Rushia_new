@@ -218,6 +218,103 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 
 任何 gate 出現 systemic parse/schema failure，立即停止擴大，不靠 retries 重複呼叫相同錯誤 contract。
 
+### Phase 7：新增分流的 operational LOG 與狀態紀錄
+
+目前題目建立流程只有 terminal progress 與 `workspace` 內的資料 artifacts；benchmark 雖有 `run_progress.json`，但它只保留最新快照，並與評分報告放在同一 run directory。兩者都不足以回答「哪個階段何時開始、嘗試幾次、在哪一筆失敗、失敗後留下哪些 artifacts」。
+
+LOG 應與 canonical dataset、workspace drafts、raw QA 與正式 reports 分離，固定使用兩個不同 roots：
+
+```text
+logs/rag_eval/
+├─ question_generation/
+│  └─ <dataset_id>/<generation_id>/
+│     ├─ status.json
+│     ├─ events.jsonl
+│     ├─ provider_calls.jsonl
+│     └─ summary.md
+└─ benchmark_runs/
+   └─ <dataset_id>/<run_id>/
+      ├─ status.json
+      ├─ events.jsonl
+      ├─ provider_calls.jsonl
+      └─ summary.md
+```
+
+兩條 LOG 流不得共用同一檔案，也不得把題目 generation ID 當成 benchmark run ID。各 pipeline root 可額外維護一個原子更新的 `latest.json`，只記錄最近一次 execution path，不複製事件內容。
+
+#### 7.1 題目建立 LOG
+
+`question_cli new|build|validate|freeze` 都寫入 `question_generation/<dataset_id>/<generation_id>/`，同一 generation 的多個 CLI invocation 以 `invocation_id` 區分，事件採 append-only：
+
+- lifecycle：`command_started`、`command_succeeded`、`command_failed`、`command_blocked`。
+- source：snapshot 建立、source count、category/file/segment eligibility counts、semantic hash。
+- generation：local/global phase、目前 pair、source-original candidate、translated candidate、attempt/retry counts。
+- validation：schema/provenance/gold-leak/semantic-question issue counts。
+- review/freeze：pending/approve/edit/reject counts、freeze blocker、frozen artifact refs。
+- provider ledger：provider/model、call purpose、attempt、latency、finish reason、token usage（若 provider 有提供）、success/error type。
+
+題目 LOG 不保存 API key，也不重複寫入完整 evidence、accepted values、完整 prompt 或完整 provider response。這些 canonical/draft 資料仍由 workspace artifacts 管理；LOG 只記 IDs、counts、hashes、bounded redacted error 與 artifact paths，避免讓 LOG 變成第二份 gold source。
+
+#### 7.2 Benchmark 測試 LOG
+
+`benchmark_cli preflight|run|score|report|evaluate` 寫入 `benchmark_runs/<dataset_id>/<run_id>/`，事件至少涵蓋：
+
+- preflight：OpenAPI、KB fingerprint、runtime readiness、answer-contract readiness。
+- crosswalk：matched/not-scorable counts 與 breakpoint taxonomy。
+- execution：planned/completed/remaining case-mode runs、active concurrency、heartbeat、endpoint status counts。
+- answer contract：parse success、schema success、format/schema error counts。
+- scoring/reporting：scoreable/not-scorable groups、mode-lift gate、summary/report artifact refs。
+- provider ledger：endpoint、mode、case ID、attempt、latency、HTTP status、bounded error；不得記 API key。
+
+現有 report run directory 仍保存 `raw_qa.jsonl`、`score_results.jsonl`、`run_manifest.json` 與最終 `run_progress.json`，作為可重現 artifacts。新的 benchmark LOG 是執行期間的 observability stream；完成時把最終 `status.json` hash/path 寫回 manifest，而不是把 raw QA 再複製一份到 `logs/`。
+
+#### 7.3 共用 event/status contract
+
+`events.jsonl` 每列至少包含：
+
+```json
+{
+  "schema_version": 1,
+  "sequence": 12,
+  "timestamp": "2026-07-18T10:00:00Z",
+  "pipeline": "question_generation | benchmark_run",
+  "dataset_id": "rag-eval-v1",
+  "execution_id": "generation_id or run_id",
+  "invocation_id": "unique CLI invocation id",
+  "command": "build | run | score | ...",
+  "phase": "candidate_generation | execution | scoring | ...",
+  "state": "started | running | succeeded | failed | blocked",
+  "completed": 10,
+  "total": 60,
+  "elapsed_ms": 1234.5,
+  "counts": {},
+  "latest_item": {},
+  "error": null,
+  "artifact_refs": []
+}
+```
+
+規則：
+
+- `events.jsonl` append-only；`sequence` 在單一 execution 內單調遞增。
+- `status.json` 只保存最新狀態，以 temporary file + atomic replace 更新。
+- `summary.md` 採 summary-first：先列最終狀態、主要錯誤、counts 與 artifacts，再列 phase timeline；不放大量 raw payload。
+- worker threads 不直接競爭寫檔；由單一 sink/aggregator 排序寫入，確保 JSONL 不交錯破損。
+- 即使 command 中途 exception，也要在 `finally` 寫入 `failed/blocked` terminal event 與最後 `status.json`。
+- `--no-progress` 只停用 terminal progress bar，不停用 persistent LOG。
+- LOG 是觀測紀錄，不是恢復流程的 source of truth；題目狀態仍以 workspace/manifest 為準，benchmark 結果仍以 report artifacts 為準。
+- 預設 `--log-root logs/rag_eval`，允許顯式指定其他安全路徑；所有 dataset/generation/run IDs 仍套用既有 path-safety validation。
+
+#### 7.4 LOG 驗收門檻
+
+- 建立題目後，只在 `question_generation` 出現該 generation 的 LOG，不得寫進 `benchmark_runs`。
+- 執行測試後，只在 `benchmark_runs` 出現該 run 的 LOG，不得混入 question provider calls。
+- 成功、validation blocker、provider error、parse error 與未捕捉 exception 都有 terminal event。
+- `status.json`、`events.jsonl`、terminal summary 與 canonical artifacts 的 totals 完全一致。
+- `--no-progress` 下仍會產生完整 persistent LOG。
+- LOG 掃描不得出現 API key、authorization header、accepted values、完整 evidence 或未遮蔽 raw provider payload。
+- 重複執行同一 generation 的 `build/validate/freeze` 會 append 新 invocation，不會截斷舊事件；重複使用已有 benchmark `run_id` 則沿用既有 fail-closed overwrite 規則。
+
 ## 6. 預計修改範圍
 
 實作階段預計只需最小修改下列邊界：
@@ -228,6 +325,9 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 - `rushia_rag_eval/scoring.py`：mode-lift validity gate。
 - `rushia_rag_eval/reporting.py`：分層呈現 endpoint/parse/schema/semantic status。
 - `rushia_rag_eval/dataset_builder.py` 或 `schemas.py`：question-evidence exact-match blocker。
+- `rushia_rag_eval/progress.py` 或新的小型共用 log sink：統一 redaction、append-only events、atomic status 與 summary projection。
+- `rushia_rag_eval/question_cli.py`：接入 question-generation lifecycle/provider/status events。
+- `rushia_rag_eval/benchmark_cli.py` 與 `runner.py`：接入 benchmark lifecycle、heartbeat、answer-contract 與 scoring events。
 - 對應的 runtime、scoring、question workflow focused tests。
 
 不應修改：LightRAG graph contents、`rag_storage`、canonical `data_memory/index`、`baseline-003` raw artifacts。
@@ -244,6 +344,9 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 - 100% parse failure 的 mode lift 為 `not_scorable`。
 - 混合少量個別 runtime failures 時，conditional/effective metrics 保持原定語義。
 - `question == evidence text` 被 dataset validation 擋住。
+- question-generation 與 benchmark events 寫入不同 roots，且 sequence 單調遞增。
+- atomic `status.json` 更新失敗時不留下半份 JSON 或 `.tmp` 殘留。
+- redaction 會遮蔽 API key、authorization、provider raw secrets 與 gold-bearing fields。
 
 ### Integration tests
 
@@ -251,6 +354,8 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 - one-case response 可直接由 strict parser 解析，不需 post-hoc prose extraction。
 - `/query/data` 與 `/query` 使用相同 semantic query。
 - artifacts 不寫入 API key、gold values 或未遮蔽敏感設定。
+- `--no-progress` 不顯示 terminal bar，但兩條 workflow 仍各自寫入 persistent LOG。
+- provider/validation/parse exception 都會留下 final failed/blocked event 與可讀 summary。
 
 ### Artifact reconciliation
 
@@ -258,6 +363,7 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 - endpoint success count、parse success count、schema success count與 error taxonomy 可逐筆回查 raw JSONL。
 - pairs、questions、mode 展開列數分開計數：60 pairs、120 questions、300 full case-mode runs。
 - 新 run 不覆寫舊 run，且 manifest fingerprints 可重現。
+- question LOG totals 可與 generation/workspace artifacts reconciliation；benchmark LOG totals 可與 raw QA/score/report reconciliation。
 
 ## 8. Go / No-Go 最終門檻
 
@@ -270,6 +376,7 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 - answer-only 或 full evidence scope 已在 manifest 明確定案。
 - 若宣稱 full benchmark ready，crosswalk/readiness 必須符合既定 evidence gate；否則只能標示 answer-only。
 - 新 run 使用新 ID，保留 `baseline-003` 作為失敗對照。
+- question-generation 與 benchmark LOG 已分流，且所有 gate failures 都有可回查的 terminal event、status snapshot 與 artifact refs。
 
 ## 9. 本次分析驗證紀錄
 
@@ -277,6 +384,6 @@ OpenAPI 已提供 `user_prompt`，其用途是覆寫 query 的生成 prompt。�
 - 對照 `raw_qa.jsonl`、`score_results.jsonl`、`run_manifest.json`、`crosswalk_report.json` 與 `summary.md`，完成 count reconciliation。
 - 對照 OpenAPI：`QueryRequest` 支援 `user_prompt`、`only_need_prompt` 與 `response_type`。
 - 檢查目前 working tree 的 structured-answer 候選修改；它不在該次 run 的 raw requests 中。
+- 檢查目前 observability：question generation 只有 terminal progress；benchmark 只有 report 目錄內的最新 `run_progress.json`，尚無分流的 append-only lifecycle LOG。
 - 執行 focused tests：`python -m unittest tests.test_rushia_rag_eval_runtime tests.test_rushia_rag_eval_scoring`，20 tests passed。
 - `pytest`/`uv run pytest` 在目前環境不可用，原因是 pytest 未安裝；已使用專案可用的 `unittest` fallback 完成 focused 驗證。
-
