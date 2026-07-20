@@ -7,7 +7,6 @@ from rushia_memory.schemas import (
     ARTIFACT_STREAM_MEMORY,
     ARTIFACT_STREAM_SUMMARY,
     CONTEXT_PACK_VERSION,
-    PROMPT_VERSION_MEMORY_TAGGER,
     PROMPT_VERSION_STREAM_SUMMARY,
     SCHEMA_VERSION,
 )
@@ -65,52 +64,52 @@ def build_stream_summary_artifact(
 
 def build_stream_memory_artifact(
     bilingual_artifact: dict[str, Any],
-    stream_summary_path: str,
+    stream_summary_path: str | None = None,
     *,
     dry_run: bool = False,
     memory_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     memory_payload = memory_payload or {}
-    atomic_notes = memory_payload.get("atomic_notes") or []
-    event_items = memory_payload.get("event_items") or []
-    memory_items = memory_payload.get("memory_items") or []
-    review_metadata = _review_metadata(
-        dry_run=dry_run,
-        atomic_notes=atomic_notes,
-        event_items=event_items,
-        memory_items=memory_items,
-    )
+    items = memory_payload.get("items") or []
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ValueError("memory_payload items must be a list of objects")
+    level_counts = {
+        level: sum(1 for item in items if item.get("memory_level") == level)
+        for level in ("L0", "L1", "L2", "L3")
+    }
+    eligible_segment_count = _non_negative_count(memory_payload, "eligible_segment_count")
+    selected_segment_count = _non_negative_count(memory_payload, "selected_segment_count")
+    unprocessed_segment_count = _non_negative_count(memory_payload, "unprocessed_segment_count")
+    if eligible_segment_count != selected_segment_count + unprocessed_segment_count:
+        raise ValueError("memory segment counts must satisfy eligible = selected + unprocessed")
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": 2,
         "artifact_type": ARTIFACT_STREAM_MEMORY,
         "source_path": bilingual_artifact.get("source_path"),
         "bilingual_path": bilingual_artifact.get("bilingual_path"),
-        "stream_summary_path": stream_summary_path,
         "input_fingerprint": bilingual_artifact.get("input_fingerprint"),
-        **PRIMARY_ENTITY,
         "generated_at": now_taipei_iso(),
-        "provider": "dry_run" if dry_run else bilingual_artifact.get("provider", "opencode"),
-        "model": bilingual_artifact.get("model"),
-        "prompt_version": PROMPT_VERSION_MEMORY_TAGGER,
-        "context_pack_version": bilingual_artifact.get("context_pack_version", CONTEXT_PACK_VERSION),
-        "reasoning_mode": "disabled" if dry_run else bilingual_artifact.get("reasoning_mode"),
-        "provenance_refs": [
-            {"source_type": "transcript", "path": bilingual_artifact.get("source_path")},
-            {
-                "source_type": "wiki",
-                "path": "rushia_wiki/rushia_wiki_zh.json",
-                "context_pack_version": bilingual_artifact.get("context_pack_version"),
-            },
-        ],
-        "atomic_notes": atomic_notes,
-        "event_items": event_items,
-        "memory_items": memory_items,
-        "needs_review": bool(
-            dry_run or any(item.get("needs_review") for item in atomic_notes + event_items + memory_items)
-        ),
-        "review_status": "pending",
-        **review_metadata,
+        "stream_summary_zh_tw": str(memory_payload.get("stream_summary_zh_tw") or ""),
+        "counts": {
+            "eligible_segment_count": eligible_segment_count,
+            "selected_segment_count": selected_segment_count,
+            "unprocessed_segment_count": unprocessed_segment_count,
+            "item_count": len(items),
+            "l0_count": level_counts["L0"],
+            "l1_count": level_counts["L1"],
+            "l2_count": level_counts["L2"],
+            "l3_count": level_counts["L3"],
+            "confirmed_memory_count": level_counts["L3"],
+        },
+        "items": items,
     }
+
+
+def _non_negative_count(payload: dict[str, Any], field: str) -> int:
+    value = payload.get(field, 0)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"memory_payload {field} must be a non-negative integer")
+    return value
 
 
 def _source_stem(bilingual_artifact: dict[str, Any]) -> str:

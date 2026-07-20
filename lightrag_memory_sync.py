@@ -125,7 +125,16 @@ def _supporting_documents(index_dir: Path) -> tuple[list[tuple[str, str, str]], 
 
 
 def build_projection(index_dir: Path, *, mode: str, poc_limit: int | None) -> Projection:
-    if mode == "publish":
+    if mode == "memory":
+        memory_index = read_json(index_dir / "memory_index.json")
+        # The v2 model index deliberately exposes only ``items``.  Do not fall
+        # back to the legacy ``memory_index`` collection here: doing so would
+        # silently put graph/review-era fields back on the default import path.
+        memory_candidates = first_existing_list(memory_index, "items")
+        if not memory_candidates:
+            raise ProjectionBlocked("memory_index.items contains no memory documents")
+        memory_selected = memory_candidates
+    elif mode == "publish":
         view = read_json(index_dir / "graph_memory_publishable.json")
         memory_candidates = first_existing_list(view, "items")
         invalid = [item for item in memory_candidates if item.get("graph_publishable") is not True]
@@ -160,14 +169,19 @@ def build_projection(index_dir: Path, *, mode: str, poc_limit: int | None) -> Pr
 
     docs: list[tuple[str, str, str]] = []
     for item in memory_selected:
-        memory_id = str(item.get("canonical_memory_id") or "").strip()
+        memory_id = str(
+            item.get("memory_id") if mode == "memory" else item.get("canonical_memory_id") or ""
+        ).strip()
         text = _memory_text(item)
         if not memory_id or not text:
-            raise ProjectionBlocked("selected memory is missing canonical_memory_id or natural-language text")
+            identifier = "memory_id" if mode == "memory" else "canonical_memory_id"
+            raise ProjectionBlocked(f"selected memory is missing {identifier} or natural-language text")
         docs.append(("memory", text, f"data://memory/{memory_id}"))
 
-    supporting_docs, supporting_candidate_count = _supporting_documents(index_dir)
-    docs.extend(supporting_docs)
+    supporting_candidate_count = 0
+    if mode != "memory":
+        supporting_docs, supporting_candidate_count = _supporting_documents(index_dir)
+        docs.extend(supporting_docs)
     eligible_count = len(docs)
     if mode == "poc" and poc_limit is not None:
         docs = docs[:poc_limit]
@@ -427,9 +441,9 @@ def add_payload_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="Where to write the generated payload")
     parser.add_argument(
         "--projection-mode",
-        choices=("publish", "poc"),
-        default="publish",
-        help="publish fails closed on the canonical publishable view; poc is an explicit limited fallback",
+        choices=("memory", "publish", "poc"),
+        default="memory",
+        help="memory imports only v2 memory_index.items; publish and poc are explicit graph-derived workflows",
     )
     parser.add_argument(
         "--poc-limit",

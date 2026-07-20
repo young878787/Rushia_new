@@ -22,9 +22,15 @@ ARTIFACT_HUMAN_REVIEW_LOG = "human_review_log"
 ARTIFACT_REVIEW_HIGHLIGHTS = "review_highlights"
 ARTIFACT_REVIEW_DASHBOARD = "review_dashboard"
 
+# v2 is an additive retrieval contract.  The legacy index artifacts above stay
+# available while callers migrate to the three-file v2 index.
+ARTIFACT_MEMORY_INDEX_V2 = "memory_index"
+ARTIFACT_MEMORY_SOURCE_INDEX_V2 = "memory_source_index"
+ARTIFACT_MEMORY_INDEX_MANIFEST_V2 = "memory_index_manifest"
+
 PROMPT_VERSION_TRANSLATION = "translation-v3"
 PROMPT_VERSION_STREAM_SUMMARY = "stream-summary-v1"
-PROMPT_VERSION_MEMORY_TAGGER = "memory-tagger-v1"
+PROMPT_VERSION_MEMORY_TAGGER = "stream-memory-organizer-v2"
 
 SOURCE_TYPES = ("transcript", "wiki", "mixed")
 SUPPORT_LEVELS = ("explicit", "contextual", "inferred")
@@ -40,6 +46,38 @@ MEMORY_CATEGORIES = (
     "relationship",
     "quote",
     "uncertain",
+)
+
+PRIMARY_ENTITY_ID = "uruha_rushia"
+MEMORY_CONTENT_TYPES = (
+    "external_content",
+    "interaction_episode",
+    "autobiographical_episode",
+    "persona_fact",
+    "preference",
+    "affective_state",
+    "social_relation",
+    "procedural_style",
+)
+MEMORY_LEVELS = ("L0", "L1", "L2", "L3")
+MEMORY_SUBJECT_ROLES = ("primary", "external", "unknown")
+MEMORY_SPEECH_MODES = (
+    "direct_self_report",
+    "direct_statement",
+    "quoted_external_statement",
+    "paraphrase",
+    "joke_or_irony",
+    "hypothetical",
+    "roleplay",
+    "unknown",
+)
+MEMORY_TEMPORAL_SCOPES = (
+    "this_stream",
+    "current_period",
+    "past",
+    "historical",
+    "long_term",
+    "unknown",
 )
 
 ENTITY_ALIAS_TO_ID = {

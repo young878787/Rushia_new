@@ -2,12 +2,102 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from rushia_memory.indexing import INDEX_FILENAMES, build_global_index_artifacts, refresh_global_index_artifacts
+import rushia_memory.indexing as indexing_module
+from rushia_memory.indexing import (
+    INDEX_FILENAMES,
+    V2_INDEX_FILENAMES,
+    build_global_index_artifacts,
+    refresh_global_index_artifacts,
+    refresh_memory_index_v2,
+    write_memory_index_v2_artifacts,
+)
+from rushia_memory.validation import _validate_index_artifacts
 from rushia_memory.review import approve_all_pending_memory_reviews
 
 
 class RushiaMemoryIndexingTests(unittest.TestCase):
+    def test_v2_write_rolls_back_all_formal_files_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            index_dir = root / "index"
+            index_dir.mkdir()
+            old_payloads = {key: {"previous": key} for key in V2_INDEX_FILENAMES}
+            for key, filename in V2_INDEX_FILENAMES.items():
+                self._write_json(index_dir / filename, old_payloads[key])
+            artifacts = {
+                "memory_index": {"item_count": 0, "items": []},
+                "source_index": {"item_count": 0, "items": []},
+                "index_manifest": {"reconciliation": {"source_records": 0, "retrieval_records": 0, "l0_records": 0, "unexplained_loss_count": 0}},
+            }
+            original = indexing_module._atomic_write_json
+
+            def fail_source(path: str | Path, data: dict) -> None:
+                if Path(path).name == "source_index.json":
+                    raise OSError("simulated write failure")
+                original(path, data)
+
+            with patch("rushia_memory.indexing._atomic_write_json", side_effect=fail_source):
+                with self.assertRaisesRegex(OSError, "simulated write failure"):
+                    write_memory_index_v2_artifacts(artifacts, index_dir=index_dir)
+            for key, filename in V2_INDEX_FILENAMES.items():
+                self.assertEqual(json.loads((index_dir / filename).read_text(encoding="utf-8")), old_payloads[key])
+
+    def test_v2_index_collects_normalized_items_and_writes_three_formal_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            memory_dir = root / "data" / "memory" / "雜談"
+            bilingual_dir = root / "data" / "translated" / "雜談"
+            memory_dir.mkdir(parents=True)
+            bilingual_dir.mkdir(parents=True)
+            self._write_json(
+                bilingual_dir / "sample.bilingual.json",
+                {"schema_version": 1, "artifact_type": "bilingual_transcript", "segments": [{"segment_index": 3}]},
+            )
+            self._write_json(
+                memory_dir / "sample.memory.json",
+                {
+                    "schema_version": 2,
+                    "artifact_type": "stream_memory",
+                    "source_path": "data/cleaned/雜談/sample.json",
+                    "bilingual_path": "data/translated/雜談/sample.bilingual.json",
+                    "input_fingerprint": "sha256:fixture",
+                    "items": [
+                        {
+                            "memory_id": "mem-item-1",
+                            "summary_zh_tw": "主播在本場直播分享童年養狗經驗。",
+                            "content_type": "autobiographical_episode",
+                            "memory_level": "L1",
+                            "subject_role": "primary",
+                            "speech_mode": "direct_self_report",
+                            "temporal_scope": "past",
+                            "evidence_refs": [{"segment_index": 3, "field": "text"}],
+                        },
+                        {
+                            "memory_id": "mem-item-2",
+                            "summary_zh_tw": "觀眾分享自己的經驗。",
+                            "memory_level": "L0",
+                            "subject_role": "external",
+                            "speech_mode": "quoted_external_statement",
+                            "temporal_scope": "past",
+                            "exclusion_reason": "external_subject",
+                            "evidence_refs": [{"segment_index": 3, "field": "text"}],
+                        },
+                    ],
+                },
+            )
+
+            artifacts = refresh_memory_index_v2(memory_dir=root / "data" / "memory", index_dir=root / "data" / "memory" / "index", repo_root=root)
+            issues: list[dict[str, str]] = []
+            _validate_index_artifacts(root / "data" / "memory" / "index", issues, memory_dir=root / "data" / "memory")
+
+            self.assertEqual(artifacts["memory_index"]["item_count"], 1)
+            self.assertEqual(artifacts["source_index"]["item_count"], 2)
+            self.assertEqual(artifacts["index_manifest"]["reconciliation"]["unexplained_loss_count"], 0)
+            self.assertEqual(set(artifacts["written_paths"]), set(V2_INDEX_FILENAMES))
+            self.assertEqual(issues, [])
+
     def test_subject_predicate_multiple_objects_goes_to_conflict_queue(self) -> None:
         artifacts = build_global_index_artifacts(
             [

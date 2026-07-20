@@ -3,35 +3,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import requests
 from tqdm import tqdm
 
-from .indexing import INDEX_FILENAMES, refresh_global_index_artifacts
-from .io import read_json, write_json
+from .indexing import build_memory_index_v2, refresh_memory_index_v2, write_memory_index_v2_artifacts
+from .io import now_taipei_iso, read_json, write_json
 from .manifest import build_input_manifest
-from .memory_tagger import (
-    build_stream_memory_artifact,
-    build_stream_summary_artifact,
-    summarize_stream,
-    tag_stream_memory,
-)
-from .review import (
-    approve_all_pending_memory_reviews,
-    build_review_dashboard,
-    build_review_decisions_template,
-    write_review_dashboard_json,
-    write_review_dashboard_markdown,
-    write_review_highlights,
-)
-from .translation import (
-    build_bilingual_artifact,
-    create_client_from_env,
-    translate_segment,
-)
+from .memory_tagger import build_stream_memory_artifact, organize_stream_memory
+from .translation import build_bilingual_artifact, create_client_from_env
 from .translation.opencode import TranslationMemoryResponseError
 from .validation import validate_translation_memory_outputs
 from .wiki_context import build_wiki_context_pack
@@ -41,19 +23,15 @@ DEFAULT_INPUT_DIR = "data/cleaned"
 DEFAULT_TRANSLATED_DIR = "data/translated"
 DEFAULT_MEMORY_DIR = "data/memory"
 DEFAULT_INDEX_DIR = "data/memory/index"
-DEFAULT_REVIEW_DASHBOARD_JSON_FILENAME = "review_queue_dashboard.json"
-DEFAULT_REVIEW_DASHBOARD_MD_FILENAME = "review_queue_dashboard.md"
-DEFAULT_REVIEW_DECISIONS_TEMPLATE_FILENAME = "review_decisions.template.json"
+DEFAULT_CONTEXT_PATH = "data/memory/context/wiki_context_pack.json"
 DEFAULT_LOG_ROOT = "logs/translation_memory"
-DEFAULT_REPORT_FILENAME = "translation_memory_sample_report.json"
-DEFAULT_MANIFEST_FILENAME = "input_manifest.json"
-DEFAULT_REVIEW_HIGHLIGHTS_JSON_FILENAME = "review_highlights.json"
-DEFAULT_REVIEW_HIGHLIGHTS_MD_FILENAME = "review_highlights.md"
-DEFAULT_RUNTIME_LOG_FILENAME = "pipeline_log.jsonl"
-DEFAULT_LLM_FAILURE_LOG_FILENAME = "llm_response_failures.jsonl"
-DEFAULT_RETRY_CANDIDATES_FILENAME = "retry_candidates.json"
-DEFAULT_PROBE_TEXT = "るしあはネクロマンサーです。"
-DEFAULT_PROBE_GLOSSARY_HITS = [{"ja": "ネクロマンサー", "zh": "死靈法師"}]
+DEFAULT_INPUT_MANIFEST_PATH = f"{DEFAULT_LOG_ROOT}/input_manifest.json"
+DEFAULT_STATUS_PATH = f"{DEFAULT_LOG_ROOT}/pipeline_status.json"
+DEFAULT_REPORT_PATH = f"{DEFAULT_LOG_ROOT}/pipeline_report.json"
+DEFAULT_EVENTS_PATH = f"{DEFAULT_LOG_ROOT}/pipeline_events.json"
+DEFAULT_LLM_FAILURES_PATH = f"{DEFAULT_LOG_ROOT}/llm_failures.json"
+DEFAULT_CLASSIFICATION_ISSUES_PATH = "reports/memory_index/classification_issues.json"
+DEFAULT_VALIDATION_PATH = "reports/memory_index/validation.json"
 
 
 def run_translation_memory_sample(
@@ -62,13 +40,14 @@ def run_translation_memory_sample(
     translated_dir: str | Path = DEFAULT_TRANSLATED_DIR,
     memory_dir: str | Path = DEFAULT_MEMORY_DIR,
     index_dir: str | Path = DEFAULT_INDEX_DIR,
-    report_path: str | Path | None = None,
-    manifest_path: str | Path | None = None,
-    review_highlights_json_path: str | Path | None = None,
-    review_highlights_md_path: str | Path | None = None,
-    runtime_log_path: str | Path | None = None,
-    log_root: str | Path = DEFAULT_LOG_ROOT,
-    run_id: str | None = None,
+    report_path: str | Path = DEFAULT_REPORT_PATH,
+    manifest_path: str | Path = DEFAULT_INPUT_MANIFEST_PATH,
+    runtime_log_path: str | Path = DEFAULT_EVENTS_PATH,
+    llm_failures_path: str | Path = DEFAULT_LLM_FAILURES_PATH,
+    status_path: str | Path = DEFAULT_STATUS_PATH,
+    context_path: str | Path = DEFAULT_CONTEXT_PATH,
+    classification_issues_path: str | Path = DEFAULT_CLASSIFICATION_ISSUES_PATH,
+    validation_path: str | Path = DEFAULT_VALIDATION_PATH,
     category: str | None = None,
     limit_files: int | None = None,
     limit_segments: int | None = None,
@@ -76,399 +55,211 @@ def run_translation_memory_sample(
     dry_run: bool = False,
     show_progress: bool = True,
 ) -> dict[str, Any]:
-    run_id = run_id or _make_run_id()
-    log_dir = Path(log_root) / run_id
-    report_path = _coalesce_path(report_path, log_dir / DEFAULT_REPORT_FILENAME)
-    manifest_path = _coalesce_path(manifest_path, log_dir / DEFAULT_MANIFEST_FILENAME)
-    review_highlights_json_path = _coalesce_path(
-        review_highlights_json_path,
-        log_dir / DEFAULT_REVIEW_HIGHLIGHTS_JSON_FILENAME,
-    )
-    review_highlights_md_path = _coalesce_path(
-        review_highlights_md_path,
-        log_dir / DEFAULT_REVIEW_HIGHLIGHTS_MD_FILENAME,
-    )
-    runtime_log_path = _coalesce_path(runtime_log_path, log_dir / DEFAULT_RUNTIME_LOG_FILENAME)
-    llm_failure_log_path = log_dir / DEFAULT_LLM_FAILURE_LOG_FILENAME
-    retry_candidates_path = log_dir / DEFAULT_RETRY_CANDIDATES_FILENAME
+    """Run the v2 pipeline; injectable paths are reserved for internal tests only."""
+    paths = {
+        "input_dir": Path(input_dir),
+        "translated_dir": Path(translated_dir),
+        "memory_dir": Path(memory_dir),
+        "index_dir": Path(index_dir),
+        "report": Path(report_path),
+        "manifest": Path(manifest_path),
+        "events": Path(runtime_log_path),
+        "llm_failures": Path(llm_failures_path),
+        "status": Path(status_path),
+        "context": Path(context_path),
+        "classification_issues": Path(classification_issues_path),
+        "validation": Path(validation_path),
+    }
+    pipeline_root = _pipeline_repo_root(paths["input_dir"])
+    events: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    write_json(paths["status"], {"schema_version": 2, "status": "running", "generated_at": now_taipei_iso()})
+    try:
+        manifest = build_input_manifest(
+            paths["input_dir"],
+            category=category,
+            limit_files=limit_files,
+            limit_segments=limit_segments,
+            limit_segments_per_file=limit_segments_per_file,
+        )
+        write_json(paths["manifest"], manifest)
+        context_pack = build_wiki_context_pack()
+        write_json(paths["context"], context_pack)
+        events.append({"event": "run_started", "generated_at": now_taipei_iso(), "dry_run": dry_run})
 
-    manifest = build_input_manifest(
-        input_dir,
-        category=category,
-        limit_files=limit_files,
-        limit_segments=limit_segments,
-        limit_segments_per_file=limit_segments_per_file,
-    )
-    context_pack = build_wiki_context_pack()
-    write_json(manifest_path, manifest)
-    write_json(Path(index_dir) / "wiki_context_pack.json", context_pack)
-    _append_jsonl(
-        runtime_log_path,
-        {
-            "event": "run_started",
-            "run_id": run_id,
-            "input_dir": str(input_dir),
-            "category": category,
-            "dry_run": dry_run,
-            "summary": manifest["summary"],
-            "translated_dir": str(translated_dir),
-            "memory_dir": str(memory_dir),
-            "index_dir": str(index_dir),
-        },
-    )
-
-    client = None if dry_run else create_client_from_env()
-    outputs: list[dict[str, Any]] = []
-    llm_diagnostic_count = 0
-    selected_files = [file_item for file_item in manifest["files"] if file_item["selected_count"] > 0]
-    total_progress_units = manifest["summary"]["selected_count"] + (len(selected_files) * 2)
-    enable_progress = bool(show_progress and sys.stderr.isatty() and total_progress_units > 0)
-
-    with tqdm(
-        total=total_progress_units,
-        desc="🧠 translation memory",
-        unit="step",
-        disable=not enable_progress,
-    ) as progress_bar:
-        for file_item in manifest["files"]:
-            if file_item["selected_count"] <= 0:
-                continue
-
-            stem = file_item["source_stem"]
-            bilingual_path = _artifact_path(translated_dir, file_item, f"{stem}.bilingual.json")
-            summary_path = _artifact_path(memory_dir, file_item, f"{stem}.stream_summary.json")
-            memory_path = _artifact_path(memory_dir, file_item, f"{stem}.memory.json")
-            progress_bar.set_postfix_str(f"{stem} | translate")
-            _append_jsonl(
-                runtime_log_path,
-                {
-                    "event": "file_started",
-                    "run_id": run_id,
-                    "source_path": file_item["source_path"],
-                    "source_stem": stem,
-                    "selected_count": file_item["selected_count"],
-                },
-            )
-
-            bilingual = build_bilingual_artifact(
-                file_item,
-                context_pack,
-                client=client,
-                dry_run=dry_run,
-                progress_callback=lambda _event: progress_bar.update(1),
-            )
-            file_llm_diagnostic_count = 0
-            if client is not None:
-                file_llm_diagnostic_count += _write_client_failures(
-                    client,
-                    llm_failure_log_path,
-                    run_id=run_id,
-                    stage="translation",
-                    file_item=file_item,
+        client = None if dry_run else create_client_from_env()
+        outputs: list[dict[str, Any]] = []
+        selected_files = list(manifest["files"])
+        total_steps = manifest["summary"]["selected_count"] + len(selected_files)
+        enabled_progress = bool(show_progress and sys.stderr.isatty() and total_steps > 0)
+        with tqdm(total=total_steps, desc="translation memory", unit="step", disable=not enabled_progress) as progress:
+            for file_item in selected_files:
+                stem = file_item["source_stem"]
+                bilingual_path = _artifact_path(paths["translated_dir"], file_item, f"{stem}.bilingual.json")
+                memory_path = _artifact_path(paths["memory_dir"], file_item, f"{stem}.memory.json")
+                events.append({"event": "file_started", "generated_at": now_taipei_iso(), "source_path": file_item["source_path"]})
+                bilingual = build_bilingual_artifact(
+                    file_item,
+                    context_pack,
+                    client=client,
+                    dry_run=dry_run,
+                    progress_callback=lambda _event: progress.update(1),
                 )
-            summary_payload = None
-            memory_payload = None
-            stage_errors: list[str] = []
-            summary_status = "dry_run" if dry_run else "skipped"
-            memory_status = "dry_run" if dry_run else "skipped"
-            ok_translation_count = sum(
-                1 for segment in bilingual["segments"] if segment.get("translation_status") == "ok"
-            )
-            progress_bar.set_postfix_str(f"{stem} | summary")
-            if not dry_run and ok_translation_count > 0:
-                try:
-                    summary_payload = summarize_stream(client, bilingual, context_pack)
-                    summary_status = "ok"
-                except Exception as exc:  # noqa: BLE001 - report provider/schema failure without hiding it.
-                    summary_status = "failed"
-                    stage_errors.append(f"stream_summary_failed: {type(exc).__name__}: {exc}")
-                    file_llm_diagnostic_count += _write_exception_diagnostic(
-                        exc,
-                        llm_failure_log_path,
-                        run_id=run_id,
-                        stage="stream_summary",
-                        file_item=file_item,
-                    )
-            elif not dry_run:
-                stage_errors.append("stream_summary_skipped: no successful translations")
-            progress_bar.update(1)
+                _drain_client_failures(failures, client, stage="translation", file_item=file_item)
+                bilingual["bilingual_path"] = _repo_relative_path(bilingual_path, pipeline_root)
+                status_counts = _status_counts(bilingual["segments"])
+                stage_errors: list[str] = []
+                memory_status = "dry_run" if dry_run else "skipped"
+                memory_payload: dict[str, Any] = _empty_memory_payload(bilingual)
+                if not dry_run and status_counts.get("ok", 0) > 0:
+                    try:
+                        memory_payload = organize_stream_memory(
+                            client,
+                            bilingual,
+                            context_pack,
+                            memory_artifact_path=_repo_relative_path(memory_path, pipeline_root),
+                        )
+                        memory_status = "ok"
+                        _drain_client_failures(failures, client, stage="memory_organizer", file_item=file_item)
+                    except Exception as exc:  # noqa: BLE001 - persist a safe, per-source failure record.
+                        memory_status = "failed"
+                        stage_errors.append(f"memory_organizer_failed: {type(exc).__name__}: {exc}")
+                        _collect_failure(failures, exc, stage="memory_organizer", file_item=file_item)
+                elif not dry_run:
+                    stage_errors.append("memory_organizer_skipped: no successful translations")
 
-            stream_summary = build_stream_summary_artifact(
-                bilingual,
-                output_path=str(bilingual_path),
-                dry_run=dry_run,
-                summary_payload=summary_payload,
-            )
-            progress_bar.set_postfix_str(f"{stem} | memory")
-            if not dry_run and ok_translation_count > 0 and summary_payload is not None:
-                try:
-                    memory_payload = tag_stream_memory(client, bilingual, stream_summary, context_pack)
-                    memory_status = "ok"
-                except Exception as exc:  # noqa: BLE001 - report provider/schema failure without hiding it.
-                    memory_status = "failed"
-                    stage_errors.append(f"memory_tagger_failed: {type(exc).__name__}: {exc}")
-                    file_llm_diagnostic_count += _write_exception_diagnostic(
-                        exc,
-                        llm_failure_log_path,
-                        run_id=run_id,
-                        stage="memory_tagger",
-                        file_item=file_item,
-                    )
-            elif not dry_run:
-                stage_errors.append("memory_tagger_skipped: missing successful summary")
-            progress_bar.update(1)
-
-            stream_memory = build_stream_memory_artifact(
-                {**bilingual, "bilingual_path": str(bilingual_path)},
-                str(summary_path),
-                dry_run=dry_run,
-                memory_payload=memory_payload,
-            )
-            stream_memory["bilingual_path"] = str(bilingual_path)
-            if memory_status == "ok":
-                stream_summary["event_candidate_ids"] = [
-                    str(item.get("event_id") or "").strip()
-                    for item in stream_memory.get("event_items", [])
-                    if str(item.get("event_id") or "").strip()
-                ]
-            else:
-                stream_summary["event_candidate_ids"] = []
-            if stage_errors:
-                bilingual["stage_errors"] = stage_errors
-                stream_summary["stage_errors"] = stage_errors
-                stream_memory["stage_errors"] = stage_errors
-                stream_summary["needs_review"] = True
-                stream_memory["needs_review"] = True
-
-            write_json(bilingual_path, bilingual)
-            write_json(summary_path, stream_summary)
-            write_json(memory_path, stream_memory)
-            output_record = {
-                "source_path": file_item["source_path"],
-                "bilingual_path": str(bilingual_path),
-                "stream_summary_path": str(summary_path),
-                "memory_path": str(memory_path),
-                "selected_count": file_item["selected_count"],
-                "translation_status_counts": _status_counts(bilingual["segments"]),
-                "summary_status": summary_status,
-                "memory_status": memory_status,
-                "llm_diagnostic_count": file_llm_diagnostic_count,
-                "stage_errors": stage_errors,
-            }
-            output_record["ready_for_downstream"] = _ready_for_downstream(output_record, dry_run=dry_run)
-            output_record["retry_recommended"] = _retry_recommended(output_record, dry_run=dry_run)
-            if output_record["ready_for_downstream"]:
-                output_record["readiness"] = "ready"
-            elif output_record["retry_recommended"]:
-                output_record["readiness"] = "retry_recommended"
-            else:
-                output_record["readiness"] = "not_ready"
-            llm_diagnostic_count += file_llm_diagnostic_count
-            outputs.append(output_record)
-            _append_jsonl(
-                runtime_log_path,
-                {
-                    "event": "file_completed",
-                    "run_id": run_id,
+                stream_memory = build_stream_memory_artifact(
+                    bilingual,
+                    dry_run=dry_run,
+                    memory_payload=memory_payload,
+                )
+                if stage_errors:
+                    stream_memory["stage_errors"] = stage_errors
+                write_json(bilingual_path, bilingual)
+                write_json(memory_path, stream_memory)
+                progress.update(1)
+                output = {
                     "source_path": file_item["source_path"],
-                    "source_stem": stem,
-                    "selected_count": file_item["selected_count"],
-                    "translation_status_counts": output_record["translation_status_counts"],
-                    "summary_status": summary_status,
-                    "memory_status": memory_status,
-                    "ready_for_downstream": output_record["ready_for_downstream"],
-                    "retry_recommended": output_record["retry_recommended"],
-                    "readiness": output_record["readiness"],
-                    "llm_diagnostic_count": file_llm_diagnostic_count,
-                    "stage_errors": stage_errors,
                     "bilingual_path": str(bilingual_path),
-                    "stream_summary_path": str(summary_path),
                     "memory_path": str(memory_path),
-                },
-            )
+                    "translation_status_counts": status_counts,
+                    "memory_status": memory_status,
+                    "stage_errors": stage_errors,
+                    "counts": stream_memory["counts"],
+                }
+                outputs.append(output)
+                events.append({"event": "file_completed", "generated_at": now_taipei_iso(), **output})
 
-    coverage_summary = _translation_coverage_summary(outputs)
-    index_artifacts = refresh_global_index_artifacts(
-        memory_dir=memory_dir,
-        index_dir=index_dir,
-        translation_coverage_summary=coverage_summary,
-    )
-    review_highlights = write_review_highlights(
-        index_artifacts["conflict_queue"],
-        index_artifacts["human_review_log"],
-        json_path=review_highlights_json_path,
-        md_path=review_highlights_md_path,
-    )
-    retry_candidates = _build_retry_candidates(
-        outputs,
-        run_id=run_id,
-        retry_candidates_path=retry_candidates_path,
-    )
-    write_json(retry_candidates_path, retry_candidates)
-    overall_status = _overall_status(outputs, dry_run=dry_run)
-    memory_index_items = index_artifacts["memory_index"]["memory_index"]
-    graph_publishable_items = index_artifacts["graph_memory_publishable"]["items"]
-    persona_candidate_items = index_artifacts["persona_memory_candidates"]["items"]
-    persona_publishable_items = index_artifacts["persona_memory_publishable"]["items"]
-    kg_triples_items = index_artifacts["kg_triples_preview"]["items"]
-    skipped_atomic_notes = index_artifacts["kg_triples_preview"].get("skipped_atomic_notes") or {}
-    translation_status_counts = _aggregate_translation_status_counts(outputs)
-    relation_quality = _relation_quality_summary(kg_triples_items)
-    review_items = index_artifacts["review_queue"]["items"]
-    human_review_items = index_artifacts["human_review_log"]["items"]
-    index_summary = {
-        "entity_count": len(index_artifacts["entity_index"]["entities"]),
-        "event_count": len(index_artifacts["event_index"]["event_index"]),
-        "memory_count": len(memory_index_items),
-        "graph_ready_memory_count": sum(1 for item in memory_index_items if item.get("graph_ready") is True),
-        "graph_publishable_count": len(graph_publishable_items),
-        "persona_candidate_count": len(persona_candidate_items),
-        "persona_ready_memory_count": sum(1 for item in memory_index_items if item.get("persona_ready") is True),
-        "persona_publishable_count": len(persona_publishable_items),
-        "kg_triple_count": len(kg_triples_items),
-        "related_to_count": relation_quality["related_to_count"],
-        "related_to_ratio": relation_quality["related_to_ratio"],
-        "unknown_predicate_count": relation_quality["unknown_predicate_count"],
-        "object_entity_link_count": relation_quality["object_entity_link_count"],
-        "object_entity_link_ratio": relation_quality["object_entity_link_ratio"],
-        "skipped_atomic_note_count": int(skipped_atomic_notes.get("count") or 0),
-        "conflict_count": len(index_artifacts["conflict_queue"]["items"]),
-        "review_count": len(review_items),
-        "pending_review_count": sum(1 for item in review_items if item.get("review_status") == "pending"),
-        "human_review_decision_count": len(human_review_items),
-        "review_highlight_count": len(review_highlights["items"]),
-        "llm_diagnostic_count": llm_diagnostic_count,
-        "retry_candidate_count": len(retry_candidates["items"]),
-        "translation_status_counts": translation_status_counts,
-        "non_ok_segment_count": coverage_summary["non_ok_segment_count"],
-        "memory_coverage_loss_reasons": coverage_summary["memory_coverage_loss_reasons"],
-        "source_files_with_translation_gaps": coverage_summary["source_files_with_translation_gaps"],
-    }
-    ready_for_downstream = _report_ready_for_downstream(outputs, dry_run=dry_run)
-    retry_recommended = any(output.get("retry_recommended") is True for output in outputs)
-    report = {
-        "schema_version": 1,
-        "artifact_type": "translation_memory_sample_report",
-        "overall_status": overall_status,
-        "dry_run": dry_run,
-        "preflight_ready": bool(dry_run and outputs),
-        "ready_for_downstream": ready_for_downstream,
-        "retry_recommended": retry_recommended,
-        "run_id": run_id,
-        "log_dir": str(log_dir),
-        "runtime_log_path": str(runtime_log_path),
-        "llm_failure_log_path": str(llm_failure_log_path),
-        "retry_candidates_path": str(retry_candidates_path),
-        "input_dir": str(input_dir),
-        "category": category,
-        "limit_segments_per_file": limit_segments_per_file,
-        "translated_dir": str(translated_dir),
-        "memory_dir": str(memory_dir),
-        "manifest_path": str(manifest_path),
-        "review_highlights_json_path": str(review_highlights_json_path),
-        "review_highlights_md_path": str(review_highlights_md_path),
-        "context_pack_path": str(Path(index_dir) / "wiki_context_pack.json"),
-        "index_artifact_paths": {
-            key: str(Path(index_dir) / filename) for key, filename in sorted(INDEX_FILENAMES.items())
-        },
-        "summary": manifest["summary"],
-        "index_summary": index_summary,
-        "semantic_readiness": _semantic_readiness(
+        index_artifacts = _refresh_index_for_run(
             outputs,
-            index_summary,
-            dry_run=dry_run,
-            ready_for_downstream=ready_for_downstream,
-            retry_recommended=retry_recommended,
-        ),
-        "outputs": outputs,
-    }
-    write_json(report_path, report)
-    _append_jsonl(
-        runtime_log_path,
-        {
-            "event": "run_completed",
-            "run_id": run_id,
-            "overall_status": report["overall_status"],
-            "ready_for_downstream": report["ready_for_downstream"],
-            "retry_recommended": report["retry_recommended"],
-            "output_count": len(outputs),
-            "report_path": str(report_path),
-            "retry_candidates_path": str(retry_candidates_path),
-            "review_highlights_json_path": str(review_highlights_json_path),
-            "review_highlights_md_path": str(review_highlights_md_path),
-        },
-    )
-    return report
+            memory_dir=paths["memory_dir"],
+            index_dir=paths["index_dir"],
+            repo_root=pipeline_root,
+            limit_files=limit_files,
+        )
+        classification_issues = _classification_issues(index_artifacts["source_index"])
+        write_json(paths["classification_issues"], classification_issues)
+        counts = _report_counts(manifest, outputs, index_artifacts)
+        completed = not failures and not any(output["stage_errors"] for output in outputs) and not dry_run
+        report = {
+            "schema_version": 2,
+            "artifact_type": "translation_memory_pipeline_report",
+            "generated_at": now_taipei_iso(),
+            "status": "completed" if completed else ("dry_run" if dry_run else "failed"),
+            "dry_run": dry_run,
+            "counts": counts,
+            "artifacts": {
+                "memory_index": _repo_relative_path(paths["index_dir"] / "memory_index.json", pipeline_root),
+                "source_index": _repo_relative_path(paths["index_dir"] / "source_index.json", pipeline_root),
+                "index_manifest": _repo_relative_path(paths["index_dir"] / "index_manifest.json", pipeline_root),
+            },
+            "outputs": outputs,
+        }
+        write_json(paths["events"], events)
+        write_json(paths["llm_failures"], failures)
+        write_json(paths["report"], report)
+        validation = validate_translation_memory_outputs(
+            report_path=paths["report"],
+            translated_dir=paths["translated_dir"],
+            memory_dir=paths["memory_dir"],
+            index_dir=paths["index_dir"],
+        )
+        write_json(paths["validation"], validation)
+        write_json(
+            paths["status"],
+            {"schema_version": 2, "status": report["status"], "generated_at": now_taipei_iso(), "issue_count": validation["issue_count"]},
+        )
+        events.append({"event": "run_completed", "generated_at": now_taipei_iso(), "status": report["status"]})
+        write_json(paths["events"], events)
+        return report
+    except Exception as exc:
+        events.append({"event": "run_failed", "generated_at": now_taipei_iso(), "error_type": type(exc).__name__, "error": str(exc)})
+        write_json(paths["events"], events)
+        write_json(paths["llm_failures"], failures)
+        write_json(paths["status"], {"schema_version": 2, "status": "failed", "generated_at": now_taipei_iso()})
+        raise
 
 
 def run_translation_memory_pipeline(**kwargs: Any) -> dict[str, Any]:
     return run_translation_memory_sample(**kwargs)
 
 
-def probe_translation_memory(*, text: str = DEFAULT_PROBE_TEXT) -> dict[str, Any]:
+def probe_translation_memory() -> dict[str, Any]:
     try:
         client = create_client_from_env()
-    except Exception as exc:  # noqa: BLE001 - command reports env/config status.
-        return {
-            "ok": False,
-            "stage": "create_client",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-        }
-
-    try:
-        result = translate_segment(
+        payload = organize_stream_memory(
             client,
-            {"text": text, "raw_text": text},
-            glossary_hits=DEFAULT_PROBE_GLOSSARY_HITS,
+            {
+                "source_path": "probe.json",
+                "input_fingerprint": "sha256:probe",
+                "segments": [
+                    {
+                        "segment_index": 0,
+                        "timestamp": {"start": 0, "end": 1},
+                        "ja_text": "るしあはネクロマンサーです。",
+                        "zh_tw_text": "露西亞是死靈法師。",
+                        "translation_status": "ok",
+                    }
+                ],
+            },
+            memory_artifact_path="data/memory/probe.memory.json",
         )
     except requests.exceptions.HTTPError as exc:
-        status_code = exc.response.status_code if exc.response is not None else None
-        return {
-            "ok": False,
-            "stage": "translate_segment",
-            "error_type": type(exc).__name__,
-            "status_code": status_code,
-            "model": client.model,
-            "url": client.url,
-        }
+        return {"ok": False, "stage": "organize_stream_memory", "error_type": type(exc).__name__, "status_code": exc.response.status_code if exc.response else None}
     except TranslationMemoryResponseError as exc:
-        return {
-            "ok": False,
-            "stage": "translate_segment",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-            "diagnostics": exc.diagnostics,
-            "model": client.model,
-            "url": client.url,
-        }
-    except Exception as exc:  # noqa: BLE001 - command reports provider/schema status.
-        return {
-            "ok": False,
-            "stage": "translate_segment",
-            "error_type": type(exc).__name__,
-            "error": str(exc),
-            "model": client.model,
-            "url": client.url,
-        }
-
-    return {
-        "ok": True,
-        "translation_status": result.get("translation_status"),
-        "has_zh_tw_text": bool(result.get("zh_tw_text")),
-        "zh_tw_text_length": len(result.get("zh_tw_text", "")),
-        "model": client.model,
-        "url": client.url,
-    }
+        return {"ok": False, "stage": "organize_stream_memory", "error_type": type(exc).__name__, "diagnostics": exc.diagnostics}
+    except Exception as exc:  # noqa: BLE001 - expose safe provider/schema diagnostics.
+        return {"ok": False, "stage": "organize_stream_memory", "error_type": type(exc).__name__, "error": str(exc)}
+    return {"ok": True, "item_count": len(payload["items"]), "selected_segment_count": payload["selected_segment_count"]}
 
 
-def _artifact_path(base_dir: str | Path, file_item: dict[str, Any], filename: str) -> Path:
+def _artifact_path(base_dir: Path, file_item: dict[str, Any], filename: str) -> Path:
     relative_dir = Path(str(file_item.get("source_relative_dir") or ""))
-    base_path = Path(base_dir)
     parts = relative_dir.parts
-    if parts and base_path.name == parts[0]:
+    if parts and base_dir.name == parts[0]:
         parts = parts[1:]
-    return base_path.joinpath(*parts, filename)
+    return base_dir.joinpath(*parts, filename)
+
+
+def _repo_relative_path(path: Path, repo_root: Path | None = None) -> str:
+    try:
+        return path.resolve().relative_to((repo_root or Path.cwd()).resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _pipeline_repo_root(input_dir: Path) -> Path:
+    resolved = input_dir.resolve()
+    if resolved.name == "cleaned" and resolved.parent.name == "data":
+        return resolved.parent.parent
+    if resolved.name == "data_cleaned":
+        return resolved.parent
+    return resolved.parent
+
+
+def _empty_memory_payload(bilingual: dict[str, Any]) -> dict[str, Any]:
+    eligible = sum(1 for segment in bilingual.get("segments", []) if segment.get("translation_status") == "ok")
+    return {"stream_summary_zh_tw": "", "items": [], "eligible_segment_count": eligible, "selected_segment_count": 0, "unprocessed_segment_count": eligible}
 
 
 def _status_counts(segments: list[dict[str, Any]]) -> dict[str, int]:
@@ -479,277 +270,77 @@ def _status_counts(segments: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _aggregate_translation_status_counts(outputs: list[dict[str, Any]]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for output in outputs:
-        for status, count in (output.get("translation_status_counts") or {}).items():
-            key = str(status or "missing")
-            counts[key] = counts.get(key, 0) + int(count or 0)
-    return dict(sorted(counts.items()))
+def _collect_failure(failures: list[dict[str, Any]], exc: Exception, *, stage: str, file_item: dict[str, Any]) -> None:
+    if isinstance(exc, TranslationMemoryResponseError):
+        failures.append({"stage": stage, "source_path": file_item.get("source_path"), **exc.diagnostics})
 
 
-def _translation_coverage_summary(outputs: list[dict[str, Any]]) -> dict[str, Any]:
-    reason_counts: dict[str, int] = {}
-    source_paths: list[str] = []
-    non_ok_count = 0
-    for output in outputs:
-        status_counts = output.get("translation_status_counts") or {}
-        source_has_gap = False
-        for status, count in status_counts.items():
-            status_key = str(status or "missing")
-            count_value = int(count or 0)
-            if status_key == "ok" or count_value <= 0:
-                continue
-            non_ok_count += count_value
-            reason_counts[status_key] = reason_counts.get(status_key, 0) + count_value
-            source_has_gap = True
-        if source_has_gap:
-            source_path = str(output.get("source_path") or "").strip()
-            if source_path and source_path not in source_paths:
-                source_paths.append(source_path)
+def _drain_client_failures(failures: list[dict[str, Any]], client: Any, *, stage: str, file_item: dict[str, Any]) -> None:
+    if client is None or not hasattr(client, "drain_response_failures"):
+        return
+    for diagnostic in client.drain_response_failures():
+        failures.append({"stage": stage, "source_path": file_item.get("source_path"), **diagnostic})
+
+
+def _classification_issues(source_index: dict[str, Any]) -> dict[str, Any]:
+    items = [
+        item for item in source_index.get("items", [])
+        if item.get("classification_status") in {"ambiguous", "invalid", "need_review", "outlier"}
+    ]
+    return {"schema_version": 2, "artifact_type": "memory_index_classification_issues", "generated_at": now_taipei_iso(), "item_count": len(items), "items": items}
+
+
+def _report_counts(manifest: dict[str, Any], outputs: list[dict[str, Any]], index_artifacts: dict[str, Any]) -> dict[str, int]:
+    level_counts = index_artifacts["index_manifest"]["outputs"]["level_counts"]
+    source_count = int(index_artifacts["source_index"]["item_count"])
+    retrieval_count = int(index_artifacts["memory_index"]["item_count"])
     return {
-        "non_ok_segment_count": non_ok_count,
-        "memory_coverage_loss_reasons": dict(sorted(reason_counts.items())),
-        "source_files_with_translation_gaps": source_paths,
+        "input_file_count": int(manifest["summary"]["file_count"]),
+        "processed_file_count": len(outputs),
+        "failed_file_count": int(manifest["summary"]["file_count"]) - len(outputs),
+        "eligible_segment_count": sum(int(output["counts"]["eligible_segment_count"]) for output in outputs),
+        "selected_segment_count": sum(int(output["counts"]["selected_segment_count"]) for output in outputs),
+        "translated_ok_segment_count": sum(int(output["translation_status_counts"].get("ok", 0)) for output in outputs),
+        "memory_source_item_count": source_count,
+        "l0_count": int(level_counts["L0"]),
+        "l1_count": int(level_counts["L1"]),
+        "l2_count": int(level_counts["L2"]),
+        "l3_count": int(level_counts["L3"]),
+        "confirmed_memory_count": int(level_counts["L3"]),
+        "retrieval_memory_count": retrieval_count,
+        "classification_issue_count": len(_classification_issues(index_artifacts["source_index"])["items"]),
+        "unexplained_loss_count": int(index_artifacts["index_manifest"]["reconciliation"]["unexplained_loss_count"]),
     }
 
 
-def _relation_quality_summary(kg_triples: list[dict[str, Any]]) -> dict[str, Any]:
-    total = len(kg_triples)
-    related_to_count = sum(1 for item in kg_triples if item.get("relation_type") == "related_to")
-    unknown_predicate_count = sum(
-        1
-        for item in kg_triples
-        if item.get("relation_type") == "related_to"
-        and str(item.get("predicate_raw") or item.get("predicate") or "").strip()
-        and str(item.get("predicate_raw") or item.get("predicate") or "").strip() != "related_to"
-    )
-    linked_count = sum(1 for item in kg_triples if item.get("object_entity_id"))
-    return {
-        "related_to_count": related_to_count,
-        "related_to_ratio": round(related_to_count / total, 4) if total else 0.0,
-        "unknown_predicate_count": unknown_predicate_count,
-        "object_entity_link_count": linked_count,
-        "object_entity_link_ratio": round(linked_count / total, 4) if total else 0.0,
-    }
-
-
-def _overall_status(outputs: list[dict[str, Any]], *, dry_run: bool) -> str:
-    if dry_run:
-        return "dry_run_ready"
-    for output in outputs:
-        if output.get("stage_errors"):
-            return "partial"
-        status_counts = output.get("translation_status_counts") or {}
-        if status_counts.get("failed") or status_counts.get("needs_review"):
-            return "partial"
-    return "ready"
-
-
-def _ready_for_downstream(output: dict[str, Any], *, dry_run: bool) -> bool:
-    if dry_run:
-        return False
-    status_counts = output.get("translation_status_counts") or {}
-    return (
-        output.get("summary_status") == "ok"
-        and output.get("memory_status") == "ok"
-        and not output.get("stage_errors")
-        and not status_counts.get("failed")
-        and not status_counts.get("needs_review")
-    )
-
-
-def _report_ready_for_downstream(outputs: list[dict[str, Any]], *, dry_run: bool) -> bool:
-    if dry_run:
-        return False
-    if not outputs:
-        return False
-    return all(output.get("ready_for_downstream") is True for output in outputs)
-
-
-def _semantic_readiness(
-    outputs: list[dict[str, Any]],
-    index_summary: dict[str, Any],
-    *,
-    dry_run: bool,
-    ready_for_downstream: bool,
-    retry_recommended: bool,
-) -> dict[str, Any]:
-    graph_reasons: list[str] = []
-    if dry_run:
-        graph_reasons.append("dry_run")
-    if not outputs:
-        graph_reasons.append("no_outputs")
-    if not ready_for_downstream:
-        graph_reasons.append("not_ready_for_downstream")
-    if retry_recommended:
-        graph_reasons.append("retry_recommended")
-    if int(index_summary.get("memory_count") or 0) <= 0:
-        graph_reasons.append("empty_memory_index")
-    if int(index_summary.get("kg_triple_count") or 0) <= 0:
-        graph_reasons.append("empty_kg_triples")
-    if int(index_summary.get("entity_count") or 0) <= 0:
-        graph_reasons.append("empty_entity_index")
-    if int(index_summary.get("graph_publishable_count") or 0) <= 0:
-        graph_reasons.append("empty_graph_publishable_memory")
-    if float(index_summary.get("related_to_ratio") or 0.0) > 0.2:
-        graph_reasons.append("high_related_to_ratio")
-    if int(index_summary.get("unknown_predicate_count") or 0) > 0:
-        graph_reasons.append("unknown_relation_predicates")
-    if (
-        int(index_summary.get("kg_triple_count") or 0) > 0
-        and float(index_summary.get("object_entity_link_ratio") or 0.0) < 0.2
-    ):
-        graph_reasons.append("low_object_entity_link_ratio")
-    if int(index_summary.get("non_ok_segment_count") or 0) > 0:
-        graph_reasons.append("translation_coverage_loss")
-
-    persona_reasons = list(graph_reasons)
-    if int(index_summary.get("pending_review_count") or 0) > 0:
-        persona_reasons.append("pending_review_queue")
-    if (
-        int(index_summary.get("persona_candidate_count") or 0) > 0
-        and int(index_summary.get("human_review_decision_count") or 0) <= 0
-    ):
-        persona_reasons.append("empty_human_review_log")
-    if int(index_summary.get("persona_ready_memory_count") or 0) <= 0:
-        persona_reasons.append("empty_persona_ready_memory")
-    if int(index_summary.get("persona_publishable_count") or 0) <= 0:
-        persona_reasons.append("empty_persona_publishable_memory")
-
-    return {
-        "graph_rag_ready": not graph_reasons,
-        "graph_rag_blockers": graph_reasons,
-        "persona_memory_ready": not persona_reasons,
-        "persona_memory_blockers": persona_reasons,
-    }
-
-
-def _retry_recommended(output: dict[str, Any], *, dry_run: bool) -> bool:
-    if dry_run:
-        return False
-    status_counts = output.get("translation_status_counts") or {}
-    return bool(
-        output.get("stage_errors")
-        or output.get("summary_status") == "failed"
-        or output.get("memory_status") == "failed"
-        or status_counts.get("failed")
-        or status_counts.get("needs_review")
-    )
-
-
-def _build_retry_candidates(
+def _refresh_index_for_run(
     outputs: list[dict[str, Any]],
     *,
-    run_id: str,
-    retry_candidates_path: str | Path,
+    memory_dir: Path,
+    index_dir: Path,
+    repo_root: Path,
+    limit_files: int | None,
 ) -> dict[str, Any]:
-    items = []
-    for output in outputs:
-        if output.get("retry_recommended") is not True:
-            continue
-        items.append(
-            {
-                "source_path": output.get("source_path"),
-                "bilingual_path": output.get("bilingual_path"),
-                "stream_summary_path": output.get("stream_summary_path"),
-                "memory_path": output.get("memory_path"),
-                "failed_stages": _failed_stages(output),
-                "reason": _retry_reason(output),
-                "translation_status_counts": output.get("translation_status_counts") or {},
-                "summary_status": output.get("summary_status"),
-                "memory_status": output.get("memory_status"),
-                "llm_diagnostic_count": output.get("llm_diagnostic_count", 0),
-                "stage_errors": output.get("stage_errors") or [],
-            }
-        )
-    return {
-        "schema_version": 1,
-        "artifact_type": "translation_memory_retry_candidates",
-        "run_id": run_id,
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "retry_candidate_count": len(items),
-        "path": str(retry_candidates_path),
-        "items": items,
-    }
-
-
-def _failed_stages(output: dict[str, Any]) -> list[str]:
-    stages = []
-    status_counts = output.get("translation_status_counts") or {}
-    if status_counts.get("failed") or status_counts.get("needs_review"):
-        stages.append("translation")
-    if output.get("summary_status") == "failed":
-        stages.append("stream_summary")
-    if output.get("memory_status") == "failed":
-        stages.append("memory_tagger")
-    for error in output.get("stage_errors") or []:
-        error_text = str(error)
-        if error_text.startswith("stream_summary_failed") and "stream_summary" not in stages:
-            stages.append("stream_summary")
-        if error_text.startswith("memory_tagger_failed") and "memory_tagger" not in stages:
-            stages.append("memory_tagger")
-    return stages
-
-
-def _retry_reason(output: dict[str, Any]) -> str:
-    status_counts = output.get("translation_status_counts") or {}
-    if status_counts.get("failed"):
-        return "translation_failed"
-    if status_counts.get("needs_review"):
-        return "translation_needs_review"
-    stage_errors = output.get("stage_errors") or []
-    for error in stage_errors:
-        error_text = str(error)
-        if "_failed" in error_text:
-            return error_text
-    if output.get("summary_status") == "failed":
-        return "stream_summary_failed"
-    if output.get("memory_status") == "failed":
-        return "memory_tagger_failed"
-    return "retry_recommended"
+    if limit_files is None:
+        return refresh_memory_index_v2(memory_dir=memory_dir, index_dir=index_dir, repo_root=repo_root)
+    memory_paths = [Path(str(output["memory_path"])) for output in outputs]
+    artifacts = build_memory_index_v2(
+        [read_json(path) for path in memory_paths],
+        memory_artifact_paths=memory_paths,
+        repo_root=repo_root,
+    )
+    artifacts["written_paths"] = write_memory_index_v2_artifacts(artifacts, index_dir=index_dir)
+    return artifacts
 
 
 def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--input-dir", default=DEFAULT_INPUT_DIR)
-    parser.add_argument("--translated-dir", default=DEFAULT_TRANSLATED_DIR)
-    parser.add_argument("--memory-dir", default=DEFAULT_MEMORY_DIR)
-    parser.add_argument("--index-dir", default=DEFAULT_INDEX_DIR)
-    parser.add_argument("--log-root", default=DEFAULT_LOG_ROOT)
-    parser.add_argument("--run-id", default=None)
-    parser.add_argument("--report-path", default=None)
-    parser.add_argument("--manifest-path", default=None)
-    parser.add_argument("--review-highlights-json-path", default=None)
-    parser.add_argument("--review-highlights-md-path", default=None)
-    parser.add_argument("--runtime-log-path", default=None)
-    parser.add_argument("--category", default=None, help="Optional category under input-dir, e.g. 雜談.")
-    parser.add_argument("--limit-files", type=int, default=None)
-    parser.add_argument("--limit-segments", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--no-progress", action="store_true")
     parser.add_argument(
-        "--limit-segments-per-file",
-        type=int,
+        "--limit-files",
+        type=_non_negative_int,
         default=None,
-        help="Optional per-file selected segment cap for human-friendly sampling.",
-    )
-    parser.add_argument("--dry-run", action="store_true", help="Do not call OpenCode; write skipped artifacts.")
-    parser.add_argument("--no-progress", action="store_true", help="Disable visible tqdm progress output.")
-
-
-def _add_validate_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--log-root", default=DEFAULT_LOG_ROOT)
-    parser.add_argument("--run-id", default="latest")
-    parser.add_argument("--report-path", default=None)
-    parser.add_argument("--translated-dir", default=DEFAULT_TRANSLATED_DIR)
-    parser.add_argument("--memory-dir", default=DEFAULT_MEMORY_DIR)
-    parser.add_argument("--index-dir", default=DEFAULT_INDEX_DIR)
-    parser.add_argument("--review-highlights-path", default=None)
-
-
-def _add_probe_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--text",
-        default=DEFAULT_PROBE_TEXT,
-        help="Short Japanese text to translate for the probe.",
+        help="Only process the first N sorted files from data/cleaned; outputs still use fixed paths.",
     )
 
 
@@ -760,260 +351,54 @@ def build_run_arg_parser() -> argparse.ArgumentParser:
 
 
 def build_validate_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Validate generated translation/memory artifacts.")
-    _add_validate_arguments(parser)
-    return parser
+    return argparse.ArgumentParser(description="Validate fixed Rushia memory artifacts.")
 
 
 def build_probe_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Probe OpenCode auth and translation JSON contract.")
-    _add_probe_arguments(parser)
-    return parser
+    return argparse.ArgumentParser(description="Probe OpenCode and the v2 memory response schema.")
 
 
 def build_root_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Rushia memory workflow CLI.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-
-    run_parser = subparsers.add_parser("run", help="Run the translation/memory pipeline.")
-    _add_run_arguments(run_parser)
-
-    validate_parser = subparsers.add_parser("validate", help="Validate generated translation/memory artifacts.")
-    _add_validate_arguments(validate_parser)
-
-    probe_parser = subparsers.add_parser("probe", help="Probe OpenCode auth and translation JSON contract.")
-    _add_probe_arguments(probe_parser)
-
-    review_parser = subparsers.add_parser("review", help="Export or inspect the human review dashboard.")
-    review_subparsers = review_parser.add_subparsers(dest="review_command", required=True)
-    export_parser = review_subparsers.add_parser("export", help="Write dashboard JSON, Markdown, and template.")
-    _add_review_common_arguments(export_parser)
-    export_parser.add_argument("--output-dir", default=None)
-    export_parser.add_argument("--status", choices=("pending", "decided", "stale", "orphaned"))
-    export_parser.add_argument("--priority", choices=("high", "medium", "low"))
-    export_parser.add_argument("--review-type")
-    export_parser.add_argument("--target-type", choices=("memory", "conflict"))
-    status_parser = review_subparsers.add_parser("status", help="Print the complete dashboard summary as JSON.")
-    _add_review_common_arguments(status_parser)
-    approve_all_parser = review_subparsers.add_parser(
-        "approve-all-memory",
-        help="Append approval decisions for every pending memory review target.",
-    )
-    _add_review_common_arguments(approve_all_parser)
-    approve_all_parser.add_argument("--reviewer", required=True)
-    approve_all_parser.add_argument(
-        "--note",
-        default="Reviewer confirmed all current memory review targets.",
-    )
-    approve_all_parser.add_argument("--yes", action="store_true", help="Required to append human review decisions.")
-
+    run = subparsers.add_parser("run", help="Run the fixed-path translation/memory pipeline.")
+    _add_run_arguments(run)
+    subparsers.add_parser("validate", help="Validate fixed artifacts.")
+    subparsers.add_parser("probe", help="Probe provider auth and the v2 response schema.")
     return parser
 
 
 def _execute_run(args: argparse.Namespace) -> int:
-    kwargs = _namespace_to_kwargs(args, skip={"command"})
-    kwargs["show_progress"] = not bool(kwargs.pop("no_progress", False))
-    report = run_translation_memory_pipeline(**kwargs)
-    print(
-        "完成 translation memory pipeline："
-        f"status={report['overall_status']} "
-        f"files={report['summary']['file_count']} "
-        f"selected={report['summary']['selected_count']} "
-        f"dry_run={report['dry_run']} "
-        f"log_dir={report['log_dir']}"
+    report = run_translation_memory_pipeline(
+        dry_run=bool(args.dry_run),
+        limit_files=args.limit_files,
+        show_progress=not bool(args.no_progress),
     )
-    return 0
+    counts = report["counts"]
+    print(f"完成：files={counts['processed_file_count']}/{counts['input_file_count']} source_items={counts['memory_source_item_count']} L0={counts['l0_count']} L1={counts['l1_count']} L2={counts['l2_count']} L3={counts['l3_count']} confirmed={counts['confirmed_memory_count']} retrieval={counts['retrieval_memory_count']} issues={counts['classification_issue_count']}")
+    return 0 if report["status"] in {"completed", "dry_run"} else 1
 
 
-def _execute_validate(args: argparse.Namespace) -> int:
-    kwargs = _namespace_to_kwargs(args, skip={"command"})
-    log_root = Path(str(kwargs.pop("log_root")))
-    run_id = kwargs.pop("run_id", "latest")
-    report_path = kwargs.get("report_path")
-    review_highlights_path = kwargs.get("review_highlights_path")
-    if report_path is None or review_highlights_path is None:
-        latest_run_dir = _resolve_existing_run_dir(log_root, run_id)
-        kwargs["report_path"] = report_path or latest_run_dir / DEFAULT_REPORT_FILENAME
-        kwargs["review_highlights_path"] = (
-            review_highlights_path or latest_run_dir / DEFAULT_REVIEW_HIGHLIGHTS_JSON_FILENAME
-        )
-    result = validate_translation_memory_outputs(**kwargs)
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a non-negative integer") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return parsed
+
+
+def _execute_validate() -> int:
+    result = validate_translation_memory_outputs(report_path=DEFAULT_REPORT_PATH)
     print(json.dumps({"ok": result["ok"], "issue_count": result["issue_count"]}, ensure_ascii=False))
-    if not result["ok"]:
-        print(json.dumps(result["issues"], ensure_ascii=False, indent=2))
-        return 1
-    return 0
+    return 0 if result["ok"] else 1
 
 
-def _execute_probe(args: argparse.Namespace) -> int:
-    result = probe_translation_memory(text=args.text)
+def _execute_probe() -> int:
+    result = probe_translation_memory()
     print(json.dumps(result, ensure_ascii=False))
-    return 0 if result.get("ok") else 1
-
-
-def _add_review_common_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--index-dir", default=DEFAULT_INDEX_DIR)
-
-
-def _load_review_dashboard(index_dir: str | Path) -> dict[str, Any]:
-    root = Path(index_dir)
-    required = {
-        "review_queue": "review_queue.json",
-        "conflict_queue": "conflict_queue.json",
-        "human_review_log": "human_review_log.json",
-        "memory_index": "memory_index.json",
-        "graph_memory_publishable": "graph_memory_publishable.json",
-        "persona_memory_candidates": "persona_memory_candidates.json",
-        "persona_memory_publishable": "persona_memory_publishable.json",
-    }
-    payloads = {key: read_json(root / filename) for key, filename in required.items()}
-    return build_review_dashboard(**payloads)
-
-
-def _execute_review(args: argparse.Namespace) -> int:
-    dashboard = _load_review_dashboard(args.index_dir)
-    if args.review_command == "status":
-        print(json.dumps(dashboard["summary"], ensure_ascii=False))
-        return 1 if dashboard["summary"].get("orphaned") else 0
-    if args.review_command == "export":
-        output_dir = Path(args.output_dir or args.index_dir)
-        json_path = output_dir / DEFAULT_REVIEW_DASHBOARD_JSON_FILENAME
-        md_path = output_dir / DEFAULT_REVIEW_DASHBOARD_MD_FILENAME
-        template_path = output_dir / DEFAULT_REVIEW_DECISIONS_TEMPLATE_FILENAME
-        write_review_dashboard_json(json_path, dashboard)
-        write_review_dashboard_markdown(
-            md_path,
-            dashboard,
-            status=args.status,
-            priority=args.priority,
-            review_type=args.review_type,
-            target_type=args.target_type,
-        )
-        write_json(template_path, build_review_decisions_template(dashboard))
-        print(json.dumps({"summary": dashboard["summary"], "json_path": str(json_path), "md_path": str(md_path), "template_path": str(template_path)}, ensure_ascii=False))
-        return 1 if dashboard["summary"].get("orphaned") else 0
-    if args.review_command == "approve-all-memory":
-        pending_count = sum(
-            item.get("target_type") == "memory" and item.get("status") == "pending"
-            for item in dashboard.get("items", [])
-            if isinstance(item, dict)
-        )
-        if not args.yes:
-            print(json.dumps({"pending_memory_review_count": pending_count, "dry_run": True}, ensure_ascii=False))
-            return 0
-        index_dir = Path(args.index_dir)
-        appended = approve_all_pending_memory_reviews(
-            index_dir / "human_review_log.json",
-            dashboard,
-            reviewer=args.reviewer,
-            decision_note=args.note,
-        )
-        existing_graph_view = read_json(index_dir / "graph_memory_publishable.json")
-        refreshed = refresh_global_index_artifacts(
-            memory_dir=DEFAULT_MEMORY_DIR,
-            index_dir=index_dir,
-            translation_coverage_summary=existing_graph_view.get("translation_coverage_summary"),
-        )
-        print(
-            json.dumps(
-                {
-                    "approved_memory_review_count": len(appended),
-                    "review_summary": refreshed["review_dashboard"]["summary"],
-                },
-                ensure_ascii=False,
-            )
-        )
-        return 0
-    raise ValueError(f"Unsupported review command: {args.review_command}")
-
-
-def _namespace_to_kwargs(args: argparse.Namespace, *, skip: set[str] | None = None) -> dict[str, Any]:
-    skip = skip or set()
-    return {key: value for key, value in vars(args).items() if key not in skip}
-
-
-def _make_run_id() -> str:
-    return datetime.now().strftime("%Y-%m-%d_%H%M%S")
-
-
-def _coalesce_path(path: str | Path | None, default_path: Path) -> Path:
-    if path is None:
-        return default_path
-    return Path(path)
-
-
-def _append_jsonl(path: str | Path, payload: dict[str, Any]) -> None:
-    output_path = Path(path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("a", encoding="utf-8", newline="\n") as fh:
-        json.dump(payload, fh, ensure_ascii=False)
-        fh.write("\n")
-
-
-def _write_client_failures(
-    client: Any,
-    path: str | Path,
-    *,
-    run_id: str,
-    stage: str,
-    file_item: dict[str, Any],
-) -> int:
-    failures = []
-    if hasattr(client, "drain_response_failures"):
-        failures = client.drain_response_failures()
-    count = 0
-    for failure in failures:
-        _append_jsonl(path, _build_llm_failure_record(failure, run_id=run_id, stage=stage, file_item=file_item))
-        count += 1
-    return count
-
-
-def _write_exception_diagnostic(
-    exc: Exception,
-    path: str | Path,
-    *,
-    run_id: str,
-    stage: str,
-    file_item: dict[str, Any],
-) -> int:
-    if not isinstance(exc, TranslationMemoryResponseError):
-        return 0
-    _append_jsonl(path, _build_llm_failure_record(exc.diagnostics, run_id=run_id, stage=stage, file_item=file_item))
-    return 1
-
-
-def _build_llm_failure_record(
-    diagnostics: dict[str, Any],
-    *,
-    run_id: str,
-    stage: str,
-    file_item: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "event": "llm_response_failure",
-        "run_id": run_id,
-        "stage": stage,
-        "source_path": file_item.get("source_path"),
-        "source_stem": file_item.get("source_stem"),
-        **diagnostics,
-    }
-
-
-def _resolve_existing_run_dir(log_root: str | Path, run_id: str | None) -> Path:
-    root = Path(log_root)
-    if run_id not in {None, "", "latest"}:
-        run_dir = root / str(run_id)
-        if (run_dir / DEFAULT_REPORT_FILENAME).exists():
-            return run_dir
-        raise FileNotFoundError(f"找不到 translation memory run：{run_dir}")
-
-    if not root.exists():
-        raise FileNotFoundError(f"找不到 translation memory logs：{root}")
-
-    candidates = [path for path in root.iterdir() if path.is_dir() and (path / DEFAULT_REPORT_FILENAME).exists()]
-    if not candidates:
-        raise FileNotFoundError(f"找不到任何 translation memory report：{root}")
-    return max(candidates, key=lambda path: path.stat().st_mtime)
+    return 0 if result["ok"] else 1
 
 
 def run_main(argv: list[str] | None = None) -> int:
@@ -1022,13 +407,13 @@ def run_main(argv: list[str] | None = None) -> int:
 
 
 def validate_main(argv: list[str] | None = None) -> int:
-    args = build_validate_arg_parser().parse_args(argv)
-    return _execute_validate(args)
+    build_validate_arg_parser().parse_args(argv)
+    return _execute_validate()
 
 
 def probe_main(argv: list[str] | None = None) -> int:
-    args = build_probe_arg_parser().parse_args(argv)
-    return _execute_probe(args)
+    build_probe_arg_parser().parse_args(argv)
+    return _execute_probe()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1036,12 +421,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         return _execute_run(args)
     if args.command == "validate":
-        return _execute_validate(args)
-    if args.command == "probe":
-        return _execute_probe(args)
-    if args.command == "review":
-        return _execute_review(args)
-    raise ValueError(f"Unsupported command: {args.command}")
+        return _execute_validate()
+    return _execute_probe()
 
 
 if __name__ == "__main__":

@@ -356,6 +356,64 @@ class RushiaRagEvalRuntimeTests(unittest.TestCase):
             self.assertEqual(nonmatching_segment["status"], "not_scorable")
             self.assertEqual(nonmatching_segment["breakpoint"]["stage"], "memory_to_projection")
 
+    def test_crosswalk_uses_v2_memory_and_source_indexes_without_graph_artifacts(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            memory_root = Path(temp_dir) / "data_memory"
+            index_dir = memory_root / "index"
+            index_dir.mkdir(parents=True)
+            (index_dir / "memory_index.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 2,
+                        "artifact_type": "memory_index",
+                        "items": [
+                            {
+                                "memory_id": "mem-1",
+                                "source_id": "src-1",
+                                "summary_zh_tw": "本次直播的明確記憶。",
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            (index_dir / "source_index.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 2,
+                        "artifact_type": "memory_source_index",
+                        "items": [
+                            {
+                                "source_id": "src-1",
+                                "output_memory_id": "mem-1",
+                                "input_fingerprint": "sha256:source",
+                                "source_paths": {"transcript": "data/cleaned/雜談/stream.json"},
+                                "evidence_refs": [{"note_id": "note-1", "segment_index": 4, "field": "text"}],
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            evidence = {
+                "evidence_id": "ev-1",
+                "source_relative_path": "雜談/stream.json",
+                "input_fingerprint": "sha256:source",
+                "segment_index": 4,
+            }
+
+            result = build_crosswalk(
+                [evidence],
+                memory_root=memory_root,
+                document_inventory={"documents": [{"file_path": "data://memory/mem-1", "id": "doc-1"}]},
+            )
+
+        self.assertEqual(result.records[0]["status"], "matched")
+        self.assertEqual(result.records[0]["matched_handles"], ["data://memory/mem-1"])
+        self.assertEqual(result.report["local_projection_handle_count"], 1)
+
     def test_runner_keeps_query_data_and_query_traces_separate_and_writes_jsonl(self) -> None:
         client = _QueryClient()
         progress_snapshots: list[dict[str, object]] = []

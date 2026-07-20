@@ -247,22 +247,22 @@ class RushiaMemoryManifestTests(unittest.TestCase):
                 index_dir=root / "data_memory" / "index",
                 report_path=root / "reports" / "translation_memory_sample_report.json",
                 manifest_path=root / "reports" / "translation_memory_plan" / "input_manifest.json",
-                review_highlights_json_path=root / "reports" / "review_highlights.json",
-                review_highlights_md_path=root / "reports" / "review_highlights.md",
+                runtime_log_path=root / "logs" / "pipeline_events.json",
+                llm_failures_path=root / "logs" / "llm_failures.json",
+                status_path=root / "logs" / "pipeline_status.json",
+                context_path=root / "data_memory" / "context" / "wiki_context_pack.json",
+                classification_issues_path=root / "reports" / "classification_issues.json",
+                validation_path=root / "reports" / "validation.json",
                 category="雜談",
                 limit_files=1,
                 dry_run=True,
             )
 
             output = report["outputs"][0]
-            self.assertEqual(report["summary"]["file_count"], 1)
+            self.assertEqual(report["counts"]["input_file_count"], 1)
             self.assertEqual(
                 Path(output["bilingual_path"]).relative_to(root).as_posix(),
                 "data_translated/雜談/sample.bilingual.json",
-            )
-            self.assertEqual(
-                Path(output["stream_summary_path"]).relative_to(root).as_posix(),
-                "data_memory/雜談/sample.stream_summary.json",
             )
             self.assertEqual(
                 Path(output["memory_path"]).relative_to(root).as_posix(),
@@ -371,65 +371,22 @@ class RushiaMemoryManifestTests(unittest.TestCase):
             self.assertEqual(pack["known_trait_triples"][0]["source_type"], "wiki")
 
     def test_memory_payload_requires_evidence_and_atomic_links(self) -> None:
-        with self.assertRaisesRegex(ValueError, "missing subject"):
+        with self.assertRaisesRegex(ValueError, "unknown fields"):
             normalize_memory_payload(
-                {
-                    "atomic_notes": [
-                        {
-                            "predicate": "提到",
-                            "object": "死靈法師",
-                            "claim_zh_tw": "露西亞提到自己是死靈法師。",
-                            "support_level": "explicit",
-                            "confidence_score": 0.9,
-                            "evidence_refs": [{"segment_index": 0, "field": "text"}],
-                        }
-                    ],
-                    "memory_items": [],
-                },
-                "sample",
+                {"atomic_notes": [], "memory_items": []},
+                source_key="sample",
+                memory_artifact_path="data/memory/sample.memory.json",
+                selected_segments=[],
             )
-
-        with self.assertRaisesRegex(ValueError, "missing evidence_refs"):
+        with self.assertRaisesRegex(ValueError, "was not selected"):
             normalize_memory_payload(
                 {
-                    "atomic_notes": [
-                        {
-                            "subject": "uruha_rushia",
-                            "predicate": "提到",
-                            "object": "死靈法師",
-                            "claim_zh_tw": "露西亞提到自己是死靈法師。",
-                            "support_level": "explicit",
-                            "confidence_score": 0.9,
-                        }
-                    ],
-                    "memory_items": [],
+                    "stream_summary_zh_tw": "測試",
+                    "items": [{"summary_zh_tw": "測試", "content_type": "interaction_episode", "memory_level": "L1", "subject_role": "primary", "speech_mode": "direct_statement", "temporal_scope": "this_stream", "evidence_segment_indexes": [1]}],
                 },
-                "sample",
-            )
-
-        with self.assertRaisesRegex(ValueError, "missing atomic_note_ids"):
-            normalize_memory_payload(
-                {
-                    "atomic_notes": [
-                        {
-                            "subject": "uruha_rushia",
-                            "predicate": "提到",
-                            "object": "死靈法師",
-                            "claim_zh_tw": "露西亞提到自己是死靈法師。",
-                            "support_level": "explicit",
-                            "confidence_score": 0.9,
-                            "evidence_refs": [{"segment_index": 0, "field": "text"}],
-                        }
-                    ],
-                    "memory_items": [
-                        {
-                            "title": "死靈法師設定",
-                            "support_level": "explicit",
-                            "confidence_score": 0.9,
-                        }
-                    ],
-                },
-                "sample",
+                source_key="sample",
+                memory_artifact_path="data/memory/sample.memory.json",
+                selected_segments=[{"segment_index": 0}],
             )
 
     def _segment(

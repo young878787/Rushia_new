@@ -175,6 +175,18 @@ def load_memory_artifacts(memory_root: str | Path) -> dict[str, list[dict[str, A
                     "payload": payload,
                 }
             )
+    source_index_path = root / "index" / "source_index.json"
+    for entry in _v2_memory_source_entries(root / "index"):
+        for source_relative_path in entry["source_paths"]:
+            artifacts[source_relative_path].append(
+                {
+                    "artifact_path": source_index_path.as_posix(),
+                    "artifact_type": "memory_source_index",
+                    "source_relative_path": source_relative_path,
+                    "input_fingerprint": entry["input_fingerprint"],
+                    "payload": entry,
+                }
+            )
     return {key: value for key, value in artifacts.items()}
 
 
@@ -216,6 +228,73 @@ def _index_items(path: Path, *keys: str) -> list[Mapping[str, Any]]:
     return []
 
 
+def _source_index_paths(item: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return v2 source paths only after exact path normalisation."""
+
+    source_paths = item.get("source_paths")
+    if not isinstance(source_paths, Mapping):
+        return ()
+    return tuple(
+        sorted(
+            {
+                normalised
+                for value in source_paths.values()
+                if (normalised := _normalise_relative_source_path(value)) is not None
+            }
+        )
+    )
+
+
+def _v2_memory_source_entries(index_dir: Path) -> list[dict[str, Any]]:
+    """Join v2 model memories to their source-index evidence without inference."""
+
+    memory_by_source_id: dict[str, str] = {}
+    duplicate_source_ids: set[str] = set()
+    for item in _index_items(index_dir / "memory_index.json", "items"):
+        source_id = _first_text(item, "source_id")
+        memory_id = _first_text(item, "memory_id")
+        if source_id is None or memory_id is None:
+            continue
+        if source_id in memory_by_source_id:
+            duplicate_source_ids.add(source_id)
+            continue
+        memory_by_source_id[source_id] = memory_id
+
+    entries: list[dict[str, Any]] = []
+    for item in _index_items(index_dir / "source_index.json", "items"):
+        source_id = _first_text(item, "source_id")
+        output_memory_id = _first_text(item, "output_memory_id")
+        if (
+            source_id is None
+            or source_id in duplicate_source_ids
+            or output_memory_id is None
+            or memory_by_source_id.get(source_id) != output_memory_id
+        ):
+            continue
+        source_paths = _source_index_paths(item)
+        evidence_refs = item.get("evidence_refs")
+        if not source_paths or not isinstance(evidence_refs, list):
+            continue
+        segment_indexes = {
+            segment_index
+            for reference in evidence_refs
+            if isinstance(reference, Mapping)
+            and (segment_index := _evidence_segment_index(reference)) is not None
+        }
+        if not segment_indexes:
+            continue
+        entries.append(
+            {
+                "memory_id": output_memory_id,
+                "source_id": source_id,
+                "source_paths": source_paths,
+                "input_fingerprint": _first_text(item, "input_fingerprint"),
+                "segment_indexes": tuple(sorted(segment_indexes)),
+            }
+        )
+    return entries
+
+
 def load_projection_handle_indexes(
     memory_root: str | Path,
 ) -> tuple[dict[tuple[str, int], set[str]], set[str]]:
@@ -230,6 +309,15 @@ def load_projection_handle_indexes(
     index_dir = Path(memory_root) / "index"
     handles_by_source_segment: dict[tuple[str, int], set[str]] = defaultdict(set)
     known_handles: set[str] = set()
+
+    for entry in _v2_memory_source_entries(index_dir):
+        handle = _handle("memory", entry["memory_id"])
+        if handle is None:
+            continue
+        known_handles.add(handle)
+        for source_path in entry["source_paths"]:
+            for segment_index in entry["segment_indexes"]:
+                handles_by_source_segment[(source_path, segment_index)].add(handle)
 
     triple_items = _index_items(index_dir / "kg_triples_preview.json", "items", "triples")
     for item in triple_items:

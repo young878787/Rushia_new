@@ -76019,3 +76019,35 @@ Request URL: https://chatapi.ntubimdbirc.tw/v1/chat/completions
 2026-07-19 11:43:42,852 - uvicorn.error - INFO - Waiting for application shutdown.
 2026-07-19 11:43:42,852 - lightrag - INFO - Successfully finalized 12 storages
 2026-07-19 11:43:42,852 - uvicorn.error - INFO - Application shutdown complete.
+2026-07-19 14:56:14,414 - uvicorn.access - INFO - 127.0.0.1:3636 - "GET /webui/assets/chunk-QTnfLwEv.js HTTP/1.1" 200
+2026-07-19 14:56:14,429 - uvicorn.access - INFO - 127.0.0.1:3635 - "GET /webui/assets/index-DnPVhc7x.js HTTP/1.1" 200
+2026-07-19 14:56:14,457 - uvicorn.access - INFO - 127.0.0.1:3636 - "GET /webui/assets/index-DocW-KSH.css HTTP/1.1" 200
+2026-07-19 14:56:14,478 - uvicorn.access - INFO - 127.0.0.1:3636 - "GET /webui/assets/src-DWlNNfc5.js HTTP/1.1" 200
+2026-07-19 14:56:14,504 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/assets/chunk-CSCIHK7Q-DGtgSxmY.js HTTP/1.1" 200
+2026-07-19 14:56:14,572 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/assets/dist-BExdoQxQ.js HTTP/1.1" 200
+2026-07-19 14:56:14,603 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/assets/chunk-5ZQYHXKU-CkER5msB.js HTTP/1.1" 200
+2026-07-19 14:56:14,641 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/assets/chunk-O5CBEL6O-Dby7T2LG.js HTTP/1.1" 200
+2026-07-19 14:56:14,653 - uvicorn.access - INFO - 127.0.0.1:3636 - "GET /webui/assets/path-BWPyau1x.js HTTP/1.1" 200
+2026-07-19 14:56:14,683 - uvicorn.access - INFO - 127.0.0.1:3636 - "GET /webui/assets/array-BifhSqXX.js HTTP/1.1" 200
+2026-07-19 14:56:14,689 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/assets/line-B0KKq2N_.js HTTP/1.1" 200
+2026-07-19 14:56:14,709 - uvicorn.access - INFO - 127.0.0.1:3647 - "GET /webui/assets/chunk-NZK2D7GU-BP4v2TD5.js HTTP/1.1" 200
+2026-07-19 14:56:14,712 - uvicorn.access - INFO - 127.0.0.1:3648 - "GET /webui/assets/rough.esm-CSKSodPl.js HTTP/1.1" 200
+2026-07-19 14:56:14,714 - uvicorn.access - INFO - 127.0.0.1:3649 - "GET /webui/assets/chunk-3OPIFGDE-Cqs4cZpM.js HTTP/1.1" 200
+2026-07-19 14:56:14,717 - uvicorn.access - INFO - 127.0.0.1:3636 - "GET /webui/assets/chunk-L5ZTLDWV-wdSumQ3D.js HTTP/1.1" 200
+2026-07-19 14:56:14,725 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/assets/chunk-BSJP7CBP-D8Ua6mpo.js HTTP/1.1" 200
+2026-07-19 14:56:15,449 - uvicorn.access - INFO - 127.0.0.1:3635 - "POST /documents/paginated HTTP/1.1" 401
+2026-07-19 14:56:15,493 - uvicorn.access - INFO - 127.0.0.1:3649 - "GET /graphs?label=%E7%B2%89%E7%B5%B2&max_depth=3&max_nodes=1000 HTTP/1.1" 401
+2026-07-19 14:56:15,499 - uvicorn.access - INFO - 127.0.0.1:3635 - "GET /docs?theme=light HTTP/1.1" 200
+2026-07-19 14:56:15,507 - uvicorn.access - INFO - 127.0.0.1:3648 - "GET /auth-status HTTP/1.1" 200
+2026-07-19 14:56:15,510 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /webui/favicon.png HTTP/1.1" 200
+2026-07-19 14:56:15,560 - lightrag - INFO - [] Graph truncated: found 198 nodes within max_depth 3
+2026-07-19 14:56:15,568 - lightrag - INFO - [] Subgraph query successful | Node count: 198 | Edge count: 270
+2026-07-19 14:56:15,595 - uvicorn.access - INFO - 127.0.0.1:3646 - "GET /graphs?label=%E7%B2%89%E7%B5%B2&max_depth=3&max_nodes=1000 HTTP/1.1" 200
+2026-07-19 14:56:15,600 - uvicorn.access - INFO - 127.0.0.1:3648 - "GET /static/swagger-ui/swagger-ui.css HTTP/1.1" 200
+2026-07-19 14:56:15,601 - uvicorn.access - INFO - 127.0.0.1:3649 - "GET /static/swagger-ui/swagger-ui-bundle.js HTTP/1.1" 200
+2026-07-19 14:56:16,005 - uvicorn.access - INFO - 127.0.0.1:3649 - "GET /openapi.json HTTP/1.1" 200
+2026-07-19 14:56:37,928 - lightrag - INFO - [] Graph truncated: found 198 nodes within max_depth 3
+2026-07-19 14:56:37,945 - lightrag - INFO - [] Subgraph query successful | Node count: 198 | Edge count: 270
+2026-07-19 14:56:37,959 - uvicorn.access - INFO - 127.0.0.1:3680 - "GET /graphs?label=%E7%B2%89%E7%B5%B2&max_depth=3&max_nodes=1000 HTTP/1.1" 200
+2026-07-19 14:56:37,962 - uvicorn.access - INFO - 127.0.0.1:3681 - "GET /docs?theme=light HTTP/1.1" 200
+2026-07-19 14:56:38,213 - uvicorn.access - INFO - 127.0.0.1:3681 - "GET /openapi.json HTTP/1.1" 200

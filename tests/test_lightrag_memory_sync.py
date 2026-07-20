@@ -23,6 +23,17 @@ class LightRagMemorySyncTests(unittest.TestCase):
         (root / "memory_index.json").write_text(
             json.dumps(
                 {
+                    "items": [
+                        {
+                            "memory_id": "mem-v2-ready",
+                            "summary_zh_tw": "露西亞在本次直播提到喜歡沉穩的曲子。",
+                            "content_type": "preference",
+                            "memory_level": "L2",
+                            "subject_id": "uruha_rushia",
+                            "temporal_scope": "long_term",
+                            "source_id": "src-v2-ready",
+                        }
+                    ],
                     "memory_index": [
                         {
                             "canonical_memory_id": "memory-ready",
@@ -182,6 +193,26 @@ class LightRagMemorySyncTests(unittest.TestCase):
             "潤羽露西亞的音樂偏好\n潤羽露西亞喜歡沉穩的曲子。",
         )
         self.assertNotIn("直播.json", projection.payload["texts"][0])
+
+    def test_default_memory_projection_uses_only_v2_items_and_no_graph_documents(self) -> None:
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._write_artifacts(root)
+
+            projection = sync.build_projection(root, mode="memory", poc_limit=None)
+
+        self.assertEqual(projection.summary["selected"], 1)
+        self.assertEqual(
+            projection.summary["selected_by_type"],
+            {"memory": 1, "triple": 0, "entity": 0, "event": 0},
+        )
+        self.assertEqual(projection.payload["file_sources"], ["data://memory/mem-v2-ready"])
+        self.assertEqual(projection.payload["texts"], ["潤羽露西亞在本次直播提到喜歡沉穩的曲子。"])
+
+    def test_parser_defaults_to_v2_memory_projection(self) -> None:
+        args = sync.build_parser().parse_args(["export"])
+
+        self.assertEqual(args.projection_mode, "memory")
 
     def test_projection_canonicalizes_rushia_display_aliases_only(self) -> None:
         text = "露西亞、潤羽露西婭、潤羽るしあ、るしあ與寶鐘瑪琳"
