@@ -56,6 +56,35 @@ def write_json(path: str | Path, data: Any) -> None:
         raise
 
 
+def restore_file_bytes(path: str | Path, previous: bytes | None) -> None:
+    """Restore a captured artifact byte-for-byte after a failed multi-file publish."""
+    output_path = Path(path)
+    if previous is None:
+        output_path.unlink(missing_ok=True)
+        return
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="wb",
+        dir=output_path.parent,
+        prefix=f".{output_path.name}.",
+        suffix=".rollback",
+        delete=False,
+    ) as fh:
+        temporary_path = Path(fh.name)
+        try:
+            fh.write(previous)
+            fh.flush()
+            os.fsync(fh.fileno())
+        except Exception:
+            temporary_path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary_path, output_path)
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+
 def sha256_file(path: str | Path) -> str:
     digest = hashlib.sha256()
     with Path(path).open("rb") as fh:

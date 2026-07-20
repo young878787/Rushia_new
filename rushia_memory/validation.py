@@ -70,13 +70,21 @@ def validate_translation_memory_outputs(
         summaries[str(path.resolve())] = data
 
     memories: list[tuple[Path, dict[str, Any]]] = []
-    for path in sorted(Path(memory_dir).rglob("*.memory.json")):
+    memory_root = Path(memory_dir)
+    for path in sorted(memory_root.rglob("*.memory.json")):
+        if "work" in path.relative_to(memory_root).parts:
+            continue
         data = read_json(path)
         if data.get("schema_version") == 2 and isinstance(data.get("items"), list):
             _validate_v2_stream_memory(data, str(path), issues)
         else:
             _validate_stream_memory(data, str(path), issues)
         memories.append((path, data))
+
+    work_root = Path(memory_dir) / "work"
+    if work_root.exists():
+        for path in sorted(work_root.rglob("*.json")):
+            _validate_memory_window_work(read_json(path), str(path), issues)
 
     _validate_summary_memory_alignment(
         summaries,
@@ -121,6 +129,16 @@ def _validate_v2_pipeline_report(data: dict[str, Any], path: Path, issues: list[
         _issue(issues, str(path), "retrieval_memory_count mismatch")
     if data.get("status") == "completed" and counts.get("unexplained_loss_count") != 0:
         _issue(issues, str(path), "completed report cannot have unexplained loss")
+    if data.get("status") == "completed":
+        for index, output in enumerate(_dict_list(data.get("outputs"))):
+            output_path = f"{path}#outputs[{index}]"
+            output_counts = output.get("counts") if isinstance(output.get("counts"), dict) else {}
+            if output.get("memory_status") != "ok":
+                _issue(issues, output_path, "completed pipeline output must have memory_status=ok")
+            if output_counts.get("selected_segment_count") != output_counts.get("eligible_segment_count"):
+                _issue(issues, output_path, "completed output must fully cover eligible segments")
+            if output_counts.get("unprocessed_segment_count") != 0:
+                _issue(issues, output_path, "completed output has unprocessed segments")
     artifacts = data.get("artifacts") if isinstance(data.get("artifacts"), dict) else {}
     for field in ("memory_index", "source_index", "index_manifest"):
         if not str(artifacts.get(field) or "").strip():
@@ -152,6 +170,42 @@ def _validate_v2_stream_memory(data: dict[str, Any], path: str, issues: list[dic
             _issue(issues, item_path, "invalid memory_level")
         if item.get("memory_level") != "L0" and item.get("content_type") not in V2_CONTENT_TYPES:
             _issue(issues, item_path, "missing or invalid content_type")
+
+
+def _validate_memory_window_work(data: Any, path: str, issues: list[dict[str, str]]) -> None:
+    if not isinstance(data, dict):
+        _issue(issues, path, "work artifact must be a JSON object")
+        return
+    if data.get("artifact_type") != "memory_window_work":
+        _issue(issues, path, "invalid work artifact_type")
+    if data.get("status") not in {"success", "failed"}:
+        _issue(issues, path, "invalid work status")
+    if not isinstance(data.get("contract"), dict):
+        _issue(issues, path, "missing work contract")
+    if not str(data.get("window_id") or "").strip():
+        _issue(issues, path, "missing window_id")
+    segment_indexes = data.get("segment_indexes")
+    if not isinstance(segment_indexes, list) or not segment_indexes or any(
+        not isinstance(index, int) or isinstance(index, bool) or index < 0 for index in segment_indexes
+    ):
+        _issue(issues, path, "invalid segment_indexes")
+    truncation = _dict_list(data.get("truncation"))
+    expected_truncated = sum(
+        item.get("ja_text_truncated") is True or item.get("zh_tw_text_truncated") is True for item in truncation
+    )
+    if data.get("truncated_segment_count") != expected_truncated:
+        _issue(issues, path, "truncated_segment_count mismatch")
+    if data.get("status") != "success":
+        return
+    accepted = _dict_list(data.get("accepted_items"))
+    rejected = _dict_list(data.get("rejected_items"))
+    if data.get("accepted_item_count") != len(accepted) or data.get("rejected_item_count") != len(rejected):
+        _issue(issues, path, "candidate count mismatch")
+    if data.get("raw_candidate_count") != len(accepted) + len(rejected):
+        _issue(issues, path, "candidate reconciliation mismatch")
+    for index, item in enumerate(rejected):
+        if not isinstance(item.get("ordinal"), int) or not str(item.get("reason_code") or "").strip():
+            _issue(issues, f"{path}#rejected_items[{index}]", "invalid rejected candidate")
 
 
 def _read_required_json(path: str | Path, issues: list[dict[str, str]], artifact_type: str) -> dict[str, Any] | None:

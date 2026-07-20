@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from rushia_memory.memory_tagger.artifacts import build_stream_memory_artifact
-from rushia_memory.memory_tagger.opencode import organize_stream_memory, normalize_memory_payload
+from rushia_memory.memory_tagger.opencode import organize_stream_memory, normalize_memory_payload, plan_memory_windows
 
 
 class _CapturingClient:
     def __init__(self, response: dict) -> None:
-        self.response = response
+        self.responses = response if isinstance(response, list) else [response]
         self.messages: list[dict[str, str]] = []
+        self.requests: list[list[dict[str, str]]] = []
 
     def chat_json(self, messages: list[dict[str, str]], *, max_tokens: int = 2048) -> dict:
         self.messages = messages
-        return self.response
+        self.requests.append(messages)
+        return self.responses.pop(0)
 
 
 class RushiaMemoryLlmContractTests(unittest.TestCase):
@@ -58,12 +62,14 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
             ],
         }
 
-        payload = organize_stream_memory(
-            client,  # type: ignore[arg-type]
-            bilingual,
-            {"known_traits": ["must not be sent"]},
-            memory_artifact_path="data/memory/雜談/sample.memory.json",
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = organize_stream_memory(
+                client,  # type: ignore[arg-type]
+                bilingual,
+                {"known_traits": ["must not be sent"]},
+                memory_artifact_path="data/memory/雜談/sample.memory.json",
+                work_dir=Path(tmp) / "work",
+            )
 
         self.assertEqual(len(client.messages), 2)
         user_payload = json.loads(client.messages[1]["content"])
@@ -93,6 +99,78 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertEqual(artifact["counts"]["item_count"], 1)
         self.assertEqual(artifact["counts"]["confirmed_memory_count"], 1)
         self.assertEqual(artifact["items"], payload["items"])
+
+    def test_rolling_windows_cover_32_segments_without_item_cap_and_preserve_work_metadata(self) -> None:
+        segments = [
+            {
+                "segment_index": index,
+                "timestamp": {"start": index, "end": index + 1},
+                "ja_text": "日" * (501 if index == 0 else 1),
+                "zh_tw_text": "中" * (501 if index == 0 else 1),
+                "translation_status": "ok",
+            }
+            for index in range(32)
+        ]
+        response = lambda indexes: {
+            "stream_summary_zh_tw": "窗口摘要",
+            "items": [
+                {
+                    "summary_zh_tw": f"重點 {index}",
+                    "content_type": "persona_fact",
+                    "memory_level": "L2",
+                    "subject_role": "primary",
+                    "speech_mode": "direct_self_report",
+                    "temporal_scope": "this_stream",
+                    "evidence_segment_indexes": [index],
+                }
+                for index in indexes
+            ],
+        }
+        client = _CapturingClient([response(range(15)), response(range(10, 25)), response(range(20, 32))])
+        bilingual = {
+            "source_path": "data/cleaned/sample.json",
+            "bilingual_path": "data/translated/sample.bilingual.json",
+            "input_fingerprint": "sha256:rolling",
+            "segments": segments,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp) / "work"
+            payload = organize_stream_memory(
+                client,  # type: ignore[arg-type]
+                bilingual,
+                memory_artifact_path="data/memory/sample.memory.json",
+                work_dir=work_dir,
+            )
+            resumed_client = _CapturingClient([])
+            resumed = organize_stream_memory(
+                resumed_client,  # type: ignore[arg-type]
+                bilingual,
+                memory_artifact_path="data/memory/sample.memory.json",
+                work_dir=work_dir,
+            )
+            work_artifacts = list(work_dir.rglob("*.json"))
+            first_work = json.loads(work_artifacts[0].read_text(encoding="utf-8"))
+
+        self.assertEqual(len(client.requests), 3)
+        self.assertEqual(
+            [[segment["segment_index"] for segment in json.loads(request[1]["content"])["segments"]] for request in client.requests],
+            [list(range(15)), list(range(10, 25)), list(range(20, 32))],
+        )
+        self.assertNotIn("max_items", client.requests[0][1]["content"])
+        self.assertEqual(payload["selected_segment_count"], 32)
+        self.assertEqual(payload["unprocessed_segment_count"], 0)
+        self.assertEqual(len(payload["items"]), 42)
+        self.assertEqual(len({item["memory_id"] for item in payload["items"]}), 42)
+        self.assertEqual(resumed_client.requests, [])
+        self.assertEqual(resumed["items"], payload["items"])
+        self.assertEqual(len(work_artifacts), 3)
+        self.assertEqual(first_work["truncated_segment_count"], 1)
+        self.assertEqual(first_work["raw_candidate_count"], first_work["accepted_item_count"] + first_work["rejected_item_count"])
+
+    def test_window_planner_keeps_tail_without_redundant_window(self) -> None:
+        eligible = [{"segment_index": index} for index in range(32)]
+        windows = plan_memory_windows(eligible)
+        self.assertEqual([window["segment_indexes"] for window in windows], [list(range(15)), list(range(10, 25)), list(range(20, 32))])
 
     def test_normalize_rejects_unknown_fields_and_unselected_evidence(self) -> None:
         base_item = {

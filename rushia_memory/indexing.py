@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-from rushia_memory.io import now_taipei_iso, read_json, stable_text_id, write_json
+from rushia_memory.io import now_taipei_iso, read_json, restore_file_bytes, stable_text_id, write_json
 from rushia_memory.review import (
     build_conflict_queue,
     build_human_review_log,
@@ -93,7 +93,7 @@ def refresh_global_index_artifacts(
     index_dir: str | Path = "data/memory/index",
     translation_coverage_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    memory_paths = sorted(Path(memory_dir).rglob("*.memory.json"))
+    memory_paths = _canonical_memory_paths(Path(memory_dir))
     memory_artifacts = [read_json(path) for path in memory_paths]
     artifacts = build_global_index_artifacts(
         memory_artifacts,
@@ -118,7 +118,7 @@ def refresh_memory_index_v2(
 ) -> dict[str, Any]:
     """Rebuild and atomically publish only the three formal v2 index files."""
     memory_root = Path(memory_dir)
-    memory_paths = sorted(memory_root.rglob("*.memory.json"))
+    memory_paths = _canonical_memory_paths(memory_root)
     resolved_repo_root = Path(repo_root).resolve() if repo_root is not None else _infer_v2_repo_root(memory_root)
     artifacts = build_memory_index_v2(
         [read_json(path) for path in memory_paths],
@@ -126,6 +126,40 @@ def refresh_memory_index_v2(
         repo_root=resolved_repo_root,
     )
     artifacts["written_paths"] = write_memory_index_v2_artifacts(artifacts, index_dir=index_dir)
+    return artifacts
+
+
+def publish_stream_memory_with_v2_indexes(
+    stream_memory: dict[str, Any],
+    *,
+    memory_path: str | Path,
+    memory_dir: str | Path = "data/memory",
+    index_dir: str | Path = "data/memory/index",
+    repo_root: str | Path | None = None,
+) -> dict[str, Any]:
+    """Atomically publish one canonical artifact together with the v2 index trio.
+
+    The index payload is built from a staging snapshot first.  A failure while
+    publishing any index file restores the prior canonical bytes; the index
+    writer independently restores its own three files.
+    """
+    target_path = Path(memory_path)
+    memory_root = Path(memory_dir)
+    index_root = Path(index_dir)
+    resolved_repo_root = Path(repo_root).resolve() if repo_root is not None else _infer_v2_repo_root(memory_root)
+    existing_paths = [path for path in _canonical_memory_paths(memory_root) if path.resolve() != target_path.resolve()]
+    artifacts = build_memory_index_v2(
+        [read_json(path) for path in existing_paths] + [stream_memory],
+        memory_artifact_paths=[*existing_paths, target_path],
+        repo_root=resolved_repo_root,
+    )
+    previous_canonical = target_path.read_bytes() if target_path.exists() else None
+    try:
+        write_json(target_path, stream_memory)
+        artifacts["written_paths"] = write_memory_index_v2_artifacts(artifacts, index_dir=index_root)
+    except Exception:
+        restore_file_bytes(target_path, previous_canonical)
+        raise
     return artifacts
 
 
@@ -236,6 +270,15 @@ def build_memory_index_v2(
     return artifacts
 
 
+def _canonical_memory_paths(memory_root: Path) -> list[Path]:
+    """Return only canonical artifacts; work state is never index input."""
+    return [
+        path
+        for path in sorted(memory_root.rglob("*.memory.json"))
+        if "work" not in path.relative_to(memory_root).parts
+    ]
+
+
 def write_memory_index_v2_artifacts(
     artifacts: dict[str, dict[str, Any]], *, index_dir: str | Path = "data/memory/index"
 ) -> dict[str, str]:
@@ -322,6 +365,7 @@ def _build_v2_source_record(
         "event_ids": event_ids,
         "evidence_refs": evidence_refs,
     }
+    _v2_attach_source_audit_fields(record, memory)
     if not source_memory_id:
         return _v2_exclude(record, "invalid", "missing_source_memory_id", status="invalid")
     if not atomic_note_ids or missing_note_ids or not evidence_refs:
@@ -388,6 +432,7 @@ def _build_v2_source_record_from_v2_item(
         "event_ids": [],
         "evidence_refs": evidence_refs,
     }
+    _v2_attach_source_audit_fields(record, memory)
     content_type = str(memory.get("content_type") or "").strip()
     subject_role = str(memory.get("subject_role") or "").strip()
     if not source_memory_id or not evidence_refs:
@@ -418,12 +463,30 @@ def _build_v2_source_record_from_v2_item(
     return record
 
 
+def _v2_attach_source_audit_fields(record: dict[str, Any], memory: dict[str, Any]) -> None:
+    """Copy source-side audit fields onto ``record`` so excluded L0 entries stay traceable.
+
+    The retrieval layer (memory_index.json) is gated by ``memory_level in V2_RETRIEVAL_LEVELS``,
+    so adding these fields to excluded records does not leak them into the retrieval set.
+    """
+    for field in ("content_type", "summary_zh_tw", "classification_reason", "context_scope",
+                  "inference_type", "valid_from", "valid_to", "subject_id"):
+        value = memory.get(field)
+        if value not in (None, ""):
+            record[field] = value
+    temporal_scope = _v2_temporal_scope(memory)
+    if temporal_scope != "unknown":
+        record["temporal_scope"] = temporal_scope
+
+
 def _v2_exclude(record: dict[str, Any], exclusion_reason: str, classification_reason: str, *, status: str = "normalized") -> dict[str, Any]:
     record["output_memory_id"] = None
     record["memory_level"] = "L0"
     record["classification_status"] = status
     record["exclusion_reason"] = exclusion_reason
-    if status in {"ambiguous", "need_review", "invalid"}:
+    # Keep classification_reason unconditionally for audit so a downstream operator
+    # can see why the source item was demoted to L0 without re-opening the artifact.
+    if classification_reason:
         record["classification_reason"] = classification_reason
     return record
 

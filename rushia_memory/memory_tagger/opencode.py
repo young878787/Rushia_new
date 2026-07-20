@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
-from rushia_memory.io import stable_text_id
+from rushia_memory.io import read_json, stable_text_id, write_json
 from rushia_memory.schemas.constants import (
     MEMORY_CONTENT_TYPES,
     MEMORY_LEVELS,
@@ -15,11 +16,12 @@ from rushia_memory.schemas.constants import (
 from rushia_memory.translation.opencode import TranslationMemoryClient
 
 
-MAX_MEMORY_ITEMS = 5
-MAX_MEMORY_PROMPT_SEGMENTS = 12
+MEMORY_WINDOW_SIZE = 15
+MEMORY_WINDOW_STRIDE = 10
 MAX_MEMORY_PROMPT_TEXT_CHARS = 500
 MAX_MEMORY_SUMMARY_CHARS = 180
 MEMORY_EVIDENCE_FIELD = "text"
+MEMORY_WINDOW_PROMPT_VERSION = "memory-rolling-window-v1"
 
 _TOP_LEVEL_FIELDS = frozenset({"stream_summary_zh_tw", "items"})
 _REQUIRED_ITEM_FIELDS = frozenset(
@@ -79,49 +81,65 @@ def organize_stream_memory(
     context_pack: dict[str, Any] | None = None,
     *,
     memory_artifact_path: str | None = None,
+    work_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Organize one stream with a single, evidence-bound model request."""
+    """Organize every eligible segment through independent rolling windows."""
     del context_pack  # The v2 request deliberately excludes prior memory/persona context.
-    selected_segments, selection_counts = select_memory_prompt_segments(bilingual_artifact)
+    eligible_segments, selection_counts = select_memory_prompt_segments(bilingual_artifact)
+    windows = plan_memory_windows(eligible_segments)
     source_key = _source_key(bilingual_artifact)
     artifact_key = memory_artifact_path or _default_memory_artifact_key(bilingual_artifact)
-    result = client.chat_json(
-        [
-            {"role": "system", "content": _organize_system_prompt()},
-            {
-                "role": "user",
-                "content": json.dumps(
-                    {
-                        "primary_entity": PRIMARY_ENTITY_ID,
-                        "allowed_content_types": list(MEMORY_CONTENT_TYPES),
-                        "allowed_memory_levels": list(MEMORY_LEVELS),
-                        "allowed_subject_roles": list(MEMORY_SUBJECT_ROLES),
-                        "allowed_speech_modes": list(MEMORY_SPEECH_MODES),
-                        "allowed_temporal_scopes": list(MEMORY_TEMPORAL_SCOPES),
-                        "output_limits": {
-                            "max_items": MAX_MEMORY_ITEMS,
-                            "summary_chars": MAX_MEMORY_SUMMARY_CHARS,
-                        },
-                        "deterministic_defaults": {
-                            "primary_subject_id": PRIMARY_ENTITY_ID,
-                            "evidence_field": MEMORY_EVIDENCE_FIELD,
-                            "retrieval_subject_id": PRIMARY_ENTITY_ID,
-                        },
-                        "segments": selected_segments,
-                    },
-                    ensure_ascii=False,
-                ),
-            },
-        ],
-        max_tokens=3072,
-    )
-    normalized = normalize_memory_payload(
-        result,
-        source_key=source_key,
-        memory_artifact_path=artifact_key,
-        selected_segments=selected_segments,
-    )
-    return {**normalized, **selection_counts}
+    work_root = Path(work_dir) if work_dir is not None else _default_work_root(memory_artifact_path, bilingual_artifact)
+    contract = _window_contract(bilingual_artifact, eligible_segments, client)
+    all_items: list[dict[str, Any]] = []
+    work_windows: list[dict[str, Any]] = []
+    successful_indexes: set[int] = set()
+    failed_windows: list[str] = []
+
+    for window in windows:
+        window_id = window["window_id"]
+        work_path = work_root / _work_source_key(bilingual_artifact) / f"{window_id}.json"
+        reusable = _read_reusable_window(work_path, contract=contract, window=window)
+        if reusable is None:
+            try:
+                result = client.chat_json(_window_messages(window["segments"]), max_tokens=3072)
+                normalized = normalize_memory_payload(
+                    result,
+                    source_key=source_key,
+                    memory_artifact_path=artifact_key,
+                    selected_segments=window["segments"],
+                    window_id=window_id,
+                    reject_invalid_items=True,
+                )
+                reusable = _build_window_work_artifact(
+                    bilingual_artifact,
+                    contract=contract,
+                    window=window,
+                    normalized=normalized,
+                )
+                write_json(work_path, reusable)
+            except Exception as exc:  # noqa: BLE001 - a failed window must never produce partial canonical output.
+                failed_windows.append(window_id)
+                failure = _build_failed_window_work_artifact(bilingual_artifact, contract=contract, window=window, exc=exc)
+                write_json(work_path, failure)
+                continue
+        all_items.extend(reusable["accepted_items"])
+        work_windows.append(reusable)
+        successful_indexes.update(window["segment_indexes"])
+
+    expected_indexes = {segment["segment_index"] for segment in eligible_segments}
+    uncovered = sorted(expected_indexes - successful_indexes)
+    if failed_windows or uncovered:
+        raise RollingWindowMemoryError(
+            "rolling memory windows did not complete",
+            work_report=_build_work_report(work_windows, failed_windows=failed_windows, uncovered_segment_indexes=uncovered),
+        )
+    return {
+        "stream_summary_zh_tw": "已完成所有 eligible segments 的滾動窗口重點擷取；完整重點請以 items 為準。",
+        "items": all_items,
+        **selection_counts,
+        "work_report": _build_work_report(work_windows, failed_windows=[], uncovered_segment_indexes=[]),
+    }
 
 
 def tag_stream_memory(
@@ -147,6 +165,8 @@ def normalize_memory_payload(
     source_key: str,
     memory_artifact_path: str,
     selected_segments: list[dict[str, Any]],
+    window_id: str | None = None,
+    reject_invalid_items: bool = False,
 ) -> dict[str, Any]:
     """Validate a minimal v2 LLM response and build deterministic item records."""
     if not isinstance(payload, dict):
@@ -158,9 +178,6 @@ def normalize_memory_payload(
     raw_items = payload.get("items")
     if not isinstance(raw_items, list):
         raise ValueError("memory response items must be a list")
-    if len(raw_items) > MAX_MEMORY_ITEMS:
-        raise ValueError(f"memory response items exceeds max_items={MAX_MEMORY_ITEMS}")
-
     selected_indexes = {
         segment["segment_index"]
         for segment in selected_segments
@@ -169,16 +186,29 @@ def normalize_memory_payload(
     if not selected_indexes and raw_items:
         raise ValueError("memory response contains items without selected segments")
 
-    items = [
-        _normalize_item(
-            item,
-            item_index=index,
-            memory_artifact_path=memory_artifact_path,
-            selected_indexes=selected_indexes,
-        )
-        for index, item in enumerate(raw_items)
-    ]
-    return {"stream_summary_zh_tw": summary, "items": items}
+    items: list[dict[str, Any]] = []
+    rejected_items: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_items):
+        try:
+            items.append(
+                _normalize_item(
+                    item,
+                    item_index=index,
+                    memory_artifact_path=memory_artifact_path,
+                    selected_indexes=selected_indexes,
+                    window_id=window_id,
+                )
+            )
+        except ValueError as exc:
+            if not reject_invalid_items:
+                raise
+            rejected_items.append({"ordinal": index, "reason_code": _reason_code(exc)})
+    return {
+        "stream_summary_zh_tw": summary,
+        "items": items,
+        "raw_candidate_count": len(raw_items),
+        "rejected_items": rejected_items,
+    }
 
 
 def select_memory_prompt_segments(bilingual_artifact: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -195,20 +225,60 @@ def select_memory_prompt_segments(bilingual_artifact: dict[str, Any]) -> tuple[l
         segment_index = segment.get("segment_index")
         if not _is_segment_index(segment_index):
             continue
+        ja_text = str(segment.get("ja_text") or "")
+        zh_tw_text = str(segment.get("zh_tw_text") or "")
         eligible.append(
             {
                 "segment_index": segment_index,
                 "timestamp": segment.get("timestamp"),
-                "ja_text": _truncate_text(str(segment.get("ja_text") or ""), MAX_MEMORY_PROMPT_TEXT_CHARS),
-                "zh_tw_text": _truncate_text(str(segment.get("zh_tw_text") or ""), MAX_MEMORY_PROMPT_TEXT_CHARS),
+                "ja_text": _truncate_text(ja_text, MAX_MEMORY_PROMPT_TEXT_CHARS),
+                "zh_tw_text": _truncate_text(zh_tw_text, MAX_MEMORY_PROMPT_TEXT_CHARS),
+                "truncation": {
+                    "segment_index": segment_index,
+                    "ja_text_original_chars": len(ja_text),
+                    "ja_text_sent_chars": min(len(ja_text), MAX_MEMORY_PROMPT_TEXT_CHARS),
+                    "ja_text_truncated": len(ja_text) > MAX_MEMORY_PROMPT_TEXT_CHARS,
+                    "zh_tw_text_original_chars": len(zh_tw_text),
+                    "zh_tw_text_sent_chars": min(len(zh_tw_text), MAX_MEMORY_PROMPT_TEXT_CHARS),
+                    "zh_tw_text_truncated": len(zh_tw_text) > MAX_MEMORY_PROMPT_TEXT_CHARS,
+                },
             }
         )
-    selected = eligible[:MAX_MEMORY_PROMPT_SEGMENTS]
-    return selected, {
+    indexes = [segment["segment_index"] for segment in eligible]
+    if len(indexes) != len(set(indexes)):
+        raise ValueError("eligible segments contain duplicate segment_index")
+    return eligible, {
         "eligible_segment_count": len(eligible),
-        "selected_segment_count": len(selected),
-        "unprocessed_segment_count": len(eligible) - len(selected),
+        "selected_segment_count": len(eligible),
+        "unprocessed_segment_count": 0,
     }
+
+
+def plan_memory_windows(eligible_segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Plan full-coverage 15/10 windows by eligible-sequence position."""
+    if not eligible_segments:
+        return []
+    windows: list[list[dict[str, Any]]] = []
+    start = 0
+    while True:
+        end = min(start + MEMORY_WINDOW_SIZE, len(eligible_segments))
+        current = eligible_segments[start:end]
+        if not current:
+            break
+        windows.append(current)
+        if end == len(eligible_segments):
+            break
+        start += MEMORY_WINDOW_STRIDE
+    return [
+        {
+            "window_id": f"window-{ordinal:04d}",
+            "eligible_start": (ordinal - 1) * MEMORY_WINDOW_STRIDE,
+            "eligible_end": (ordinal - 1) * MEMORY_WINDOW_STRIDE + len(window),
+            "segment_indexes": [segment["segment_index"] for segment in window],
+            "segments": window,
+        }
+        for ordinal, window in enumerate(windows, start=1)
+    ]
 
 
 def _normalize_item(
@@ -217,6 +287,7 @@ def _normalize_item(
     item_index: int,
     memory_artifact_path: str,
     selected_indexes: set[int],
+    window_id: str | None,
 ) -> dict[str, Any]:
     if not isinstance(raw_item, dict):
         raise ValueError(f"memory item must be an object: index={item_index}")
@@ -250,7 +321,7 @@ def _normalize_item(
     )
     normalized: dict[str, Any] = {
         "memory_id": (
-            f"{stable_text_id(memory_artifact_path, item_index, summary, *evidence_indexes)}-m{item_index:04d}"
+            f"{stable_text_id(memory_artifact_path, window_id or 'single', item_index, summary, *evidence_indexes)}-m{item_index:04d}"
         ),
         "summary_zh_tw": summary,
         "memory_level": memory_level,
@@ -316,6 +387,181 @@ def _organize_system_prompt() -> str:
             "不可輸出 ID、source、evidence_refs、field、title、predicate、object、分數、tag、entity、graph、review、persona、merge 或 conflict 欄位，也不要輸出 chain-of-thought 或說明文字。",
         ]
     )
+
+
+def _window_messages(segments: list[dict[str, Any]]) -> list[dict[str, str]]:
+    prompt_segments = [
+        {key: value for key, value in segment.items() if key in {"segment_index", "timestamp", "ja_text", "zh_tw_text"}}
+        for segment in segments
+    ]
+    return [
+        {"role": "system", "content": _organize_system_prompt()},
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "primary_entity": PRIMARY_ENTITY_ID,
+                    "allowed_content_types": list(MEMORY_CONTENT_TYPES),
+                    "allowed_memory_levels": list(MEMORY_LEVELS),
+                    "allowed_subject_roles": list(MEMORY_SUBJECT_ROLES),
+                    "allowed_speech_modes": list(MEMORY_SPEECH_MODES),
+                    "allowed_temporal_scopes": list(MEMORY_TEMPORAL_SCOPES),
+                    "output_limits": {"summary_chars": MAX_MEMORY_SUMMARY_CHARS},
+                    "deterministic_defaults": {
+                        "primary_subject_id": PRIMARY_ENTITY_ID,
+                        "evidence_field": MEMORY_EVIDENCE_FIELD,
+                        "retrieval_subject_id": PRIMARY_ENTITY_ID,
+                    },
+                    "segments": prompt_segments,
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
+
+
+class RollingWindowMemoryError(RuntimeError):
+    def __init__(self, message: str, *, work_report: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.work_report = work_report
+
+
+def _default_work_root(memory_artifact_path: str | None, bilingual_artifact: dict[str, Any]) -> Path:
+    if memory_artifact_path:
+        path = Path(memory_artifact_path)
+        parts = path.parts
+        if "memory" in parts:
+            memory_index = parts.index("memory")
+            return Path(*parts[: memory_index + 1]) / "work"
+    bilingual_path = Path(str(bilingual_artifact.get("bilingual_path") or "data/translated/stream.bilingual.json"))
+    return bilingual_path.parent.parent / "memory" / "work"
+
+
+def _work_source_key(bilingual_artifact: dict[str, Any]) -> str:
+    return f"source-{stable_text_id(_source_key(bilingual_artifact), length=20)}"
+
+
+def _window_contract(
+    bilingual_artifact: dict[str, Any], eligible_segments: list[dict[str, Any]], client: TranslationMemoryClient
+) -> dict[str, Any]:
+    eligible_fingerprint = stable_text_id(
+        *(f"{segment['segment_index']}:{segment['ja_text']}:{segment['zh_tw_text']}" for segment in eligible_segments),
+        length=24,
+    )
+    return {
+        "source_path": bilingual_artifact.get("source_path"),
+        "input_fingerprint": bilingual_artifact.get("input_fingerprint"),
+        "eligible_segment_fingerprint": eligible_fingerprint,
+        "window_size": MEMORY_WINDOW_SIZE,
+        "stride": MEMORY_WINDOW_STRIDE,
+        "overlap": MEMORY_WINDOW_SIZE - MEMORY_WINDOW_STRIDE,
+        "prompt_version": MEMORY_WINDOW_PROMPT_VERSION,
+        "provider_model_contract": {
+            "client_type": f"{type(client).__module__}.{type(client).__qualname__}",
+            "url": str(getattr(client, "url", "")),
+            "model": str(getattr(client, "model", "")),
+            "thinking": str(getattr(client, "thinking", "")),
+            "max_tokens": 3072,
+        },
+    }
+
+
+def _read_reusable_window(path: Path, *, contract: dict[str, Any], window: dict[str, Any]) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        data = read_json(path)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or data.get("status") != "success":
+        return None
+    if data.get("contract") != contract or data.get("window_id") != window["window_id"]:
+        return None
+    if data.get("segment_indexes") != window["segment_indexes"]:
+        return None
+    accepted = data.get("accepted_items")
+    if not isinstance(accepted, list) or not all(isinstance(item, dict) for item in accepted):
+        return None
+    return data
+
+
+def _build_window_work_artifact(
+    bilingual_artifact: dict[str, Any], *, contract: dict[str, Any], window: dict[str, Any], normalized: dict[str, Any]
+) -> dict[str, Any]:
+    truncation = [segment["truncation"] for segment in window["segments"]]
+    rejected = normalized["rejected_items"]
+    return {
+        "schema_version": 1,
+        "artifact_type": "memory_window_work",
+        "status": "success",
+        "source_path": bilingual_artifact.get("source_path"),
+        "input_fingerprint": bilingual_artifact.get("input_fingerprint"),
+        "contract": contract,
+        "window_id": window["window_id"],
+        "segment_indexes": window["segment_indexes"],
+        "truncation": truncation,
+        "truncated_segment_count": sum(item["ja_text_truncated"] or item["zh_tw_text_truncated"] for item in truncation),
+        "stream_summary_zh_tw": normalized["stream_summary_zh_tw"],
+        "raw_candidate_count": normalized["raw_candidate_count"],
+        "accepted_item_count": len(normalized["items"]),
+        "rejected_item_count": len(rejected),
+        "rejected_items": rejected,
+        "response_truncated": False,
+        "schema_valid": True,
+        "evidence_valid": not any(item["reason_code"] == "evidence_invalid" for item in rejected),
+        "accepted_items": normalized["items"],
+    }
+
+
+def _build_failed_window_work_artifact(
+    bilingual_artifact: dict[str, Any], *, contract: dict[str, Any], window: dict[str, Any], exc: Exception
+) -> dict[str, Any]:
+    truncation = [segment["truncation"] for segment in window["segments"]]
+    return {
+        "schema_version": 1,
+        "artifact_type": "memory_window_work",
+        "status": "failed",
+        "source_path": bilingual_artifact.get("source_path"),
+        "input_fingerprint": bilingual_artifact.get("input_fingerprint"),
+        "contract": contract,
+        "window_id": window["window_id"],
+        "segment_indexes": window["segment_indexes"],
+        "truncation": truncation,
+        "truncated_segment_count": sum(item["ja_text_truncated"] or item["zh_tw_text_truncated"] for item in truncation),
+        "error_type": type(exc).__name__,
+        "error": str(exc),
+        "response_truncated": False,
+        "schema_valid": False,
+        "evidence_valid": False,
+    }
+
+
+def _build_work_report(
+    windows: list[dict[str, Any]], *, failed_windows: list[str], uncovered_segment_indexes: list[int]
+) -> dict[str, Any]:
+    return {
+        "window_count": len(windows) + len(failed_windows),
+        "successful_window_count": len(windows),
+        "failed_window_ids": failed_windows,
+        "uncovered_segment_indexes": uncovered_segment_indexes,
+        "truncated_segment_count": sum(int(window.get("truncated_segment_count") or 0) for window in windows),
+        "raw_candidate_count": sum(int(window.get("raw_candidate_count") or 0) for window in windows),
+        "accepted_item_count": sum(int(window.get("accepted_item_count") or 0) for window in windows),
+        "rejected_item_count": sum(int(window.get("rejected_item_count") or 0) for window in windows),
+    }
+
+
+def _reason_code(exc: ValueError) -> str:
+    message = str(exc)
+    if "evidence" in message:
+        return "evidence_invalid"
+    if "unknown fields" in message:
+        return "unknown_field"
+    if "missing required" in message or "missing" in message:
+        return "missing_required_field"
+    if "invalid" in message or "must be" in message or "exceeds" in message:
+        return "schema_invalid"
+    return "normalization_invalid"
 
 
 def _reject_unknown_fields(value: dict[str, Any], allowed: frozenset[str], label: str) -> None:

@@ -9,10 +9,16 @@ from typing import Any
 import requests
 from tqdm import tqdm
 
-from .indexing import build_memory_index_v2, refresh_memory_index_v2, write_memory_index_v2_artifacts
+from .indexing import (
+    build_memory_index_v2,
+    publish_stream_memory_with_v2_indexes,
+    refresh_memory_index_v2,
+    write_memory_index_v2_artifacts,
+)
 from .io import now_taipei_iso, read_json, write_json
 from .manifest import build_input_manifest
 from .memory_tagger import build_stream_memory_artifact, organize_stream_memory
+from .memory_tagger.opencode import RollingWindowMemoryError
 from .translation import build_bilingual_artifact, create_client_from_env
 from .translation.opencode import TranslationMemoryResponseError
 from .validation import validate_translation_memory_outputs
@@ -89,6 +95,7 @@ def run_translation_memory_sample(
 
         client = None if dry_run else create_client_from_env()
         outputs: list[dict[str, Any]] = []
+        index_artifacts: dict[str, Any] | None = None
         selected_files = list(manifest["files"])
         total_steps = manifest["summary"]["selected_count"] + len(selected_files)
         enabled_progress = bool(show_progress and sys.stderr.isatty() and total_steps > 0)
@@ -118,6 +125,7 @@ def run_translation_memory_sample(
                             bilingual,
                             context_pack,
                             memory_artifact_path=_repo_relative_path(memory_path, pipeline_root),
+                            work_dir=paths["memory_dir"] / "work",
                         )
                         memory_status = "ok"
                         _drain_client_failures(failures, client, stage="memory_organizer", file_item=file_item)
@@ -125,18 +133,25 @@ def run_translation_memory_sample(
                         memory_status = "failed"
                         stage_errors.append(f"memory_organizer_failed: {type(exc).__name__}: {exc}")
                         _collect_failure(failures, exc, stage="memory_organizer", file_item=file_item)
+                        _drain_client_failures(failures, client, stage="memory_organizer", file_item=file_item)
                 elif not dry_run:
                     stage_errors.append("memory_organizer_skipped: no successful translations")
 
-                stream_memory = build_stream_memory_artifact(
-                    bilingual,
-                    dry_run=dry_run,
-                    memory_payload=memory_payload,
-                )
-                if stage_errors:
-                    stream_memory["stage_errors"] = stage_errors
                 write_json(bilingual_path, bilingual)
-                write_json(memory_path, stream_memory)
+                stream_memory: dict[str, Any] | None = None
+                if not stage_errors:
+                    stream_memory = build_stream_memory_artifact(
+                        bilingual,
+                        dry_run=dry_run,
+                        memory_payload=memory_payload,
+                    )
+                    index_artifacts = publish_stream_memory_with_v2_indexes(
+                        stream_memory,
+                        memory_path=memory_path,
+                        memory_dir=paths["memory_dir"],
+                        index_dir=paths["index_dir"],
+                        repo_root=pipeline_root,
+                    )
                 progress.update(1)
                 output = {
                     "source_path": file_item["source_path"],
@@ -145,18 +160,19 @@ def run_translation_memory_sample(
                     "translation_status_counts": status_counts,
                     "memory_status": memory_status,
                     "stage_errors": stage_errors,
-                    "counts": stream_memory["counts"],
+                    "counts": stream_memory["counts"] if stream_memory is not None else memory_payload_counts(memory_payload),
                 }
                 outputs.append(output)
                 events.append({"event": "file_completed", "generated_at": now_taipei_iso(), **output})
 
-        index_artifacts = _refresh_index_for_run(
-            outputs,
-            memory_dir=paths["memory_dir"],
-            index_dir=paths["index_dir"],
-            repo_root=pipeline_root,
-            limit_files=limit_files,
-        )
+        if index_artifacts is None:
+            index_artifacts = _refresh_index_for_run(
+                outputs,
+                memory_dir=paths["memory_dir"],
+                index_dir=paths["index_dir"],
+                repo_root=pipeline_root,
+                limit_files=limit_files,
+            )
         classification_issues = _classification_issues(index_artifacts["source_index"])
         write_json(paths["classification_issues"], classification_issues)
         counts = _report_counts(manifest, outputs, index_artifacts)
@@ -223,6 +239,7 @@ def probe_translation_memory() -> dict[str, Any]:
                 ],
             },
             memory_artifact_path="data/memory/probe.memory.json",
+            work_dir="data/memory/work",
         )
     except requests.exceptions.HTTPError as exc:
         return {"ok": False, "stage": "organize_stream_memory", "error_type": type(exc).__name__, "status_code": exc.response.status_code if exc.response else None}
@@ -262,6 +279,20 @@ def _empty_memory_payload(bilingual: dict[str, Any]) -> dict[str, Any]:
     return {"stream_summary_zh_tw": "", "items": [], "eligible_segment_count": eligible, "selected_segment_count": 0, "unprocessed_segment_count": eligible}
 
 
+def memory_payload_counts(memory_payload: dict[str, Any]) -> dict[str, int]:
+    return {
+        "eligible_segment_count": int(memory_payload.get("eligible_segment_count") or 0),
+        "selected_segment_count": int(memory_payload.get("selected_segment_count") or 0),
+        "unprocessed_segment_count": int(memory_payload.get("unprocessed_segment_count") or 0),
+        "item_count": 0,
+        "l0_count": 0,
+        "l1_count": 0,
+        "l2_count": 0,
+        "l3_count": 0,
+        "confirmed_memory_count": 0,
+    }
+
+
 def _status_counts(segments: list[dict[str, Any]]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for segment in segments:
@@ -273,6 +304,15 @@ def _status_counts(segments: list[dict[str, Any]]) -> dict[str, int]:
 def _collect_failure(failures: list[dict[str, Any]], exc: Exception, *, stage: str, file_item: dict[str, Any]) -> None:
     if isinstance(exc, TranslationMemoryResponseError):
         failures.append({"stage": stage, "source_path": file_item.get("source_path"), **exc.diagnostics})
+    elif isinstance(exc, RollingWindowMemoryError):
+        failures.append(
+            {
+                "stage": stage,
+                "source_path": file_item.get("source_path"),
+                "error_type": type(exc).__name__,
+                "work_report": exc.work_report,
+            }
+        )
 
 
 def _drain_client_failures(failures: list[dict[str, Any]], client: Any, *, stage: str, file_item: dict[str, Any]) -> None:

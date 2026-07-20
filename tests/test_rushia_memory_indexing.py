@@ -9,6 +9,7 @@ from rushia_memory.indexing import (
     INDEX_FILENAMES,
     V2_INDEX_FILENAMES,
     build_global_index_artifacts,
+    publish_stream_memory_with_v2_indexes,
     refresh_global_index_artifacts,
     refresh_memory_index_v2,
     write_memory_index_v2_artifacts,
@@ -18,6 +19,41 @@ from rushia_memory.review import approve_all_pending_memory_reviews
 
 
 class RushiaMemoryIndexingTests(unittest.TestCase):
+    def test_canonical_publish_rolls_back_when_index_publish_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            memory_dir = root / "data" / "memory"
+            index_dir = memory_dir / "index"
+            memory_path = memory_dir / "sample.memory.json"
+            index_dir.mkdir(parents=True)
+            old_canonical = {"schema_version": 2, "artifact_type": "stream_memory", "input_fingerprint": "sha256:old", "items": []}
+            self._write_json(memory_path, old_canonical)
+            old_indexes = {key: {"previous": key} for key in V2_INDEX_FILENAMES}
+            for key, filename in V2_INDEX_FILENAMES.items():
+                self._write_json(index_dir / filename, old_indexes[key])
+            staged = {
+                "schema_version": 2,
+                "artifact_type": "stream_memory",
+                "source_path": "data/cleaned/sample.json",
+                "bilingual_path": "data/translated/sample.bilingual.json",
+                "input_fingerprint": "sha256:new",
+                "stream_summary_zh_tw": "相容摘要",
+                "counts": {"eligible_segment_count": 0, "selected_segment_count": 0, "unprocessed_segment_count": 0, "item_count": 0, "l0_count": 0, "l1_count": 0, "l2_count": 0, "l3_count": 0, "confirmed_memory_count": 0},
+                "items": [],
+            }
+            with patch("rushia_memory.indexing.write_memory_index_v2_artifacts", side_effect=OSError("index publish failed")):
+                with self.assertRaisesRegex(OSError, "index publish failed"):
+                    publish_stream_memory_with_v2_indexes(
+                        staged,
+                        memory_path=memory_path,
+                        memory_dir=memory_dir,
+                        index_dir=index_dir,
+                        repo_root=root,
+                    )
+            self.assertEqual(json.loads(memory_path.read_text(encoding="utf-8")), old_canonical)
+            for key, filename in V2_INDEX_FILENAMES.items():
+                self.assertEqual(json.loads((index_dir / filename).read_text(encoding="utf-8")), old_indexes[key])
+
     def test_v2_write_rolls_back_all_formal_files_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
