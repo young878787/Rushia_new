@@ -19,6 +19,7 @@ from .io import now_taipei_iso, read_json, write_json
 from .manifest import build_input_manifest
 from .memory_tagger import build_stream_memory_artifact, organize_stream_memory
 from .memory_tagger.opencode import RollingWindowMemoryError
+from .schemas import CONTEXT_PACK_VERSION, PROMPT_VERSION_TRANSLATION
 from .translation import build_bilingual_artifact, create_client_from_env, create_memory_client_from_env
 from .translation.opencode import TranslationMemoryResponseError
 from .validation import validate_translation_memory_outputs
@@ -106,13 +107,25 @@ def run_translation_memory_sample(
                 bilingual_path = _artifact_path(paths["translated_dir"], file_item, f"{stem}.bilingual.json")
                 memory_path = _artifact_path(paths["memory_dir"], file_item, f"{stem}.memory.json")
                 events.append({"event": "file_started", "generated_at": now_taipei_iso(), "source_path": file_item["source_path"]})
-                bilingual = build_bilingual_artifact(
-                    file_item,
-                    context_pack,
+                reusable_bilingual = _read_reusable_bilingual(
+                    bilingual_path,
+                    file_item=file_item,
+                    context_pack=context_pack,
                     client=translation_client,
                     dry_run=dry_run,
-                    progress_callback=lambda _event: progress.update(1),
                 )
+                if reusable_bilingual is not None:
+                    bilingual = reusable_bilingual
+                    for _ in file_item.get("selected_segments", []):
+                        progress.update(1)
+                else:
+                    bilingual = build_bilingual_artifact(
+                        file_item,
+                        context_pack,
+                        client=translation_client,
+                        dry_run=dry_run,
+                        progress_callback=lambda _event: progress.update(1),
+                    )
                 _drain_client_failures(failures, translation_client, stage="translation", file_item=file_item)
                 bilingual["bilingual_path"] = _repo_relative_path(bilingual_path, pipeline_root)
                 status_counts = _status_counts(bilingual["segments"])
@@ -249,6 +262,57 @@ def probe_translation_memory() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - expose safe provider/schema diagnostics.
         return {"ok": False, "stage": "organize_stream_memory", "error_type": type(exc).__name__, "error": str(exc)}
     return {"ok": True, "item_count": len(payload["items"]), "selected_segment_count": payload["selected_segment_count"]}
+
+
+def _read_reusable_bilingual(
+    path: Path,
+    *,
+    file_item: dict[str, Any],
+    context_pack: dict[str, Any],
+    client: Any,
+    dry_run: bool,
+) -> dict[str, Any] | None:
+    if dry_run or client is None or not path.exists():
+        return None
+    try:
+        artifact = read_json(path)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(artifact, dict):
+        return None
+    if artifact.get("artifact_type") != "bilingual_transcript":
+        return None
+    if artifact.get("input_fingerprint") != file_item.get("input_fingerprint"):
+        return None
+    if artifact.get("prompt_version") != PROMPT_VERSION_TRANSLATION:
+        return None
+    if artifact.get("context_pack_version") != context_pack.get("context_pack_version", CONTEXT_PACK_VERSION):
+        return None
+    if artifact.get("model") != getattr(client, "model", None):
+        return None
+    if artifact.get("reasoning_mode") != getattr(client, "thinking", None):
+        return None
+    if artifact.get("temperature") != getattr(client, "temperature", None):
+        return None
+
+    expected_indexes = [
+        segment.get("segment_index")
+        for segment in file_item.get("selected_segments", [])
+        if isinstance(segment, dict)
+    ]
+    segments = artifact.get("segments")
+    if not isinstance(segments, list):
+        return None
+    if [segment.get("segment_index") for segment in segments if isinstance(segment, dict)] != expected_indexes:
+        return None
+    if len(segments) != len(expected_indexes):
+        return None
+    for segment in segments:
+        if not isinstance(segment, dict) or segment.get("translation_status") not in {"ok", "needs_review"}:
+            return None
+        if not str(segment.get("zh_tw_text") or "").strip():
+            return None
+    return artifact
 
 
 def _artifact_path(base_dir: Path, file_item: dict[str, Any], filename: str) -> Path:

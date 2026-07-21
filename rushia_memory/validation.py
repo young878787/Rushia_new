@@ -191,7 +191,11 @@ def _validate_memory_window_work(data: Any, path: str, issues: list[dict[str, st
         _issue(issues, path, "invalid segment_indexes")
     truncation = _dict_list(data.get("truncation"))
     expected_truncated = sum(
-        item.get("ja_text_truncated") is True or item.get("zh_tw_text_truncated") is True for item in truncation
+        any(
+            item.get(field) is True
+            for field in ("ja_text_truncated", "ja_raw_text_truncated", "zh_tw_text_truncated")
+        )
+        for item in truncation
     )
     if data.get("truncated_segment_count") != expected_truncated:
         _issue(issues, path, "truncated_segment_count mismatch")

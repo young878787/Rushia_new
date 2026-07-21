@@ -61,11 +61,13 @@ TRANSLATION_MODEL=deepseek-v4-flash
 TRANSLATION_THINKING=disabled
 TRANSLATION_TIMEOUT=180
 TRANSLATION_MAX_TOKENS=4096
+TRANSLATION_TEMPERATURE=0
 
-MEMORY_MODEL=deepseek-v4-flash
+MEMORY_MODEL=deepseek-v4-pro
 MEMORY_THINKING=disabled
-MEMORY_TIMEOUT=180
-MEMORY_MAX_TOKENS=4096
+MEMORY_TIMEOUT=600
+MEMORY_MAX_TOKENS=32768
+MEMORY_TEMPERATURE=0
 ```
 
 相容策略：`create_client_from_env()` 繼續代表翻譯 client；新增 `create_memory_client_from_env()`。未設定 `MEMORY_*` 時，memory client 回退至對應的 `TRANSLATION_*`，確保既有本機 `.env` 不會立刻失效。新的 `.env.example` 則明確提供兩組 key，促使後續設定不再依賴回退。

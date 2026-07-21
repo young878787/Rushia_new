@@ -2,7 +2,7 @@
 
 ## 狀態與目標
 
-狀態：待實作。本文只定義 `rushia_memory` 的資料流、artifact 契約與驗證範圍，不執行資料重建。
+狀態：已實作，並於 2026-07-21 加入 detail-preservation / relationship-evidence gate。本文描述目前 `rushia_memory` 的資料流、artifact 契約與驗證範圍；不代表已重建所有既有資料。
 
 目標是讓每一份直播來源的所有可用片段都能進入記憶判斷，改用固定重疊的 rolling windows 做 evidence-bound 重點擷取，並將每個成功窗口產生的合法 `items` 完整保留下來。
 
@@ -43,9 +43,9 @@
 
 ## 現況問題
 
-目前 `select_memory_prompt_segments()` 會把可用片段依來源順序取 `eligible[:12]`。第 13 個可用片段起只計入 `unprocessed_segment_count`，不會進入摘要或記憶擷取。
+歷史基線的 `select_memory_prompt_segments()` 曾把可用片段依來源順序取 `eligible[:12]`；目前已改為完整 eligible sequence 加 15/10 rolling windows，第 13 個之後的片段不再被靜默排除。
 
-現行單次請求還限制最多五筆 items，因此即使 segment 已送入模型，資訊密集的片段仍可能因 item 上限被省略。
+歷史單次請求曾限制最多五筆 items，因此即使 segment 已送入模型，資訊密集的片段仍可能因 item 上限被省略；目前已移除該上限。
 
 `organize_stream_memory()` 會丟棄 `context_pack`。本次維持不使用其他直播、wiki persona、全域 index 或 Graph/RAG context，也不新增跨窗口 ledger；每個窗口只根據自己的來源 segments 擷取重點。
 
@@ -102,25 +102,28 @@ window-0003 = q20:q32  -> q20...q31  （第 21～32 筆）
 
 輸入順序若存在重複 `segment_index`，應在呼叫模型前 fail closed；不可以只靠 set coverage 掩蓋重複。segment index 可以不連號，但 evidence 回查必須唯一。
 
-## 500 字截斷規則
+## 完整來源文字規則（2026-07-21 修正）
 
-保留現行每個 `ja_text`／`zh_tw_text` 最多 500 字的 prompt 截斷，避免單一 segment 無界占用 context。
+為避免重跑時遺失長段落後半、ASR 原文或中文翻譯中的人物/時間/條件細節，記憶窗口完整傳送每個 eligible segment 的 `ja_raw_text`、`ja_text` 與 `zh_tw_text`，不再對 prompt 文字做 500 字截斷。`MEMORY_MAX_TOKENS` 由 client 設定傳入，不能在記憶整理路徑寫死較小值。
 
-截斷資訊不得寫入正式 `.memory.json`，但必須留在 window work artifact：
+work artifact 仍保留長度對帳欄位，讓驗證能確認模型實際看到完整文字：
 
 ```json
 {
   "segment_index": 12,
   "ja_text_original_chars": 780,
-  "ja_text_sent_chars": 500,
-  "ja_text_truncated": true,
+  "ja_text_sent_chars": 780,
+  "ja_text_truncated": false,
+  "ja_raw_text_original_chars": 760,
+  "ja_raw_text_sent_chars": 760,
+  "ja_raw_text_truncated": false,
   "zh_tw_text_original_chars": 642,
-  "zh_tw_text_sent_chars": 500,
-  "zh_tw_text_truncated": true
+  "zh_tw_text_sent_chars": 642,
+  "zh_tw_text_truncated": false
 }
 ```
 
-`evidence_refs` 仍指向來源 bilingual artifact 的完整 segment，而不是把截斷文字複製進 canonical item。work/failure report 必須統計 `truncated_segment_count`，使後續能辨識「segment 已覆蓋，但模型只看過前 500 字」的品質邊界。
+`evidence_refs` 仍指向來源 bilingual artifact 的完整 segment；`truncated_segment_count` 在完整傳送時應為 0。若 provider 因 context/output token 失敗，整個窗口仍 fail closed，不接受部分結果。
 
 ## 窗口層：獨立重點擷取
 
@@ -246,13 +249,13 @@ fingerprint 或 contract 任一改變時，不得重用舊窗口結果。重跑�
 
 | 檔案 | 變更責任 |
 | --- | --- |
-| `rushia_memory/memory_tagger/opencode.py` | 將前 12 段 selector 改為 15/10 rolling window planner；移除 `MAX_MEMORY_ITEMS` 與 `max_items`；保留 500 字截斷並產生 work truncation metadata；逐窗口獨立呼叫與正規化。 |
+| `rushia_memory/memory_tagger/opencode.py` | 使用 15/10 rolling window planner；移除 `MAX_MEMORY_ITEMS`、`max_items` 與 prompt 500 字截斷；傳送完整三種來源文字、使用 client token 設定、加入 detail/relationship prompt 與 evidence gate；逐窗口獨立呼叫與正規化。 |
 | `rushia_memory/memory_tagger/artifacts.py` | 維持 schema v2 canonical 欄位；收集全部合法窗口 items；建立 deterministic compatibility summary 與正確的 unique coverage counts。 |
 | `rushia_memory/cli.py` | 執行「翻譯完成 -> 多窗口重點擷取 -> 對帳 -> staging canonical/index -> 原子發布」；支援成功窗口 resume 與 failure report。 |
 | `rushia_memory/io.py` | 提供 canonical artifact 的 atomic replace 與 rollback 所需 helper。 |
 | `rushia_memory/validation.py` | 驗證 schema v2 canonical、完整 unique coverage、evidence、item ID 唯一性與三份 index 對帳；work report 另驗證窗口與截斷資訊。 |
 | `rushia_memory/indexing.py` | 維持只讀取 schema v2 canonical `items`；明確排除 work artifacts；不做 merge，不新增 Graph projection。 |
-| `tests/test_rushia_memory_llm_contract.py` | 取代單次 minimal request 假設，驗證多窗口獨立 prompt、無 item 上限、500 字截斷 metadata 與本窗口 evidence gate。 |
+| `tests/test_rushia_memory_llm_contract.py` | 驗證多窗口獨立 prompt、無 item 上限、完整來源文字、client token/temperature 設定、deterministic item order/ID 與人物關係 evidence gate。 |
 | `tests/test_rushia_memory_cli.py`、`tests/test_rushia_memory_validation.py`、`tests/test_rushia_memory_indexing.py` | 驗證 coverage、candidate reconciliation、resume、原子發布、rollback 與 schema v2 index 一對一相容性。 |
 
 ## 驗證計劃
@@ -262,7 +265,7 @@ fingerprint 或 contract 任一改變時，不得重用舊窗口結果。重跑�
 3. 36 段案例：產生 `q0:q15`、`q10:q25`、`q20:q35`、`q30:q36` 四窗，總 unique coverage 為 36。
 4. Eligibility 對帳：translation failed、guard skipped、非法或重複 segment index 都有明確結果，不被算成成功 coverage。
 5. 無 item 上限：單窗口模型回傳超過 5 筆合法 items 時全部保留並通過 normalizer。
-6. 截斷測試：超過 500 字仍只送前 500 字，work artifact 正確保存 original/sent chars 與 truncated flags，canonical 不新增欄位。
+6. 完整文字測試：超過 500 字仍完整送入 `ja_raw_text`、`ja_text`、`zh_tw_text`，work artifact 的 original/sent chars 相等、truncated flags 為 false，canonical 不新增欄位。
 7. Evidence 測試：每個 accepted item 的 `evidence_refs` 都能回查本來源、本窗口的 segment；跨窗引用被拒絕。
 8. 不 merge 測試：重疊窗口輸出相似、相同或互相矛盾的 items 時全部保留，各自具有唯一 `memory_id` 與 `evidence_refs`。
 9. 候選對帳：每個 raw candidate 都是 accepted 或有固定 rejection reason，無 unexplained loss。

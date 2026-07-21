@@ -20,10 +20,12 @@ TRANSLATION_MODEL=deepseek-v4-flash
 TRANSLATION_THINKING=disabled
 TRANSLATION_TIMEOUT=180
 TRANSLATION_MAX_TOKENS=4096
-MEMORY_MODEL=deepseek-v4-flash
+TRANSLATION_TEMPERATURE=0
+MEMORY_MODEL=deepseek-v4-pro
 MEMORY_THINKING=disabled
-MEMORY_TIMEOUT=180
-MEMORY_MAX_TOKENS=4096
+MEMORY_TIMEOUT=600
+MEMORY_MAX_TOKENS=32768
+MEMORY_TEMPERATURE=0
 ```
 
 `PUNCTUATION_MODEL`, `PUNCTUATION_THINKING`, `PUNCTUATION_TIMEOUT`, and
@@ -36,6 +38,12 @@ Translation uses a five-segment sliding context window (two preceding, target,
 two following segments). Context is supplied only for disambiguation; each
 bilingual artifact segment still contains exactly one translation for its own
 target segment.
+
+Memory organization uses independent 15-segment windows with stride 10. Each
+window receives the complete `ja_raw_text`, `ja_text`, and `zh_tw_text` for its
+eligible segments, and the configured `MEMORY_MAX_TOKENS` is passed through to
+the provider. Items are evidence-bound; relationship claims without explicit
+source evidence are rejected during normalization.
 
 ## Commands
 

@@ -19,10 +19,12 @@ class _CapturingClient:
         self.max_tokens = 4096
         self.messages: list[dict[str, str]] = []
         self.requests: list[list[dict[str, str]]] = []
+        self.max_token_requests: list[int] = []
 
     def chat_json(self, messages: list[dict[str, str]], *, max_tokens: int = 2048) -> dict:
         self.messages = messages
         self.requests.append(messages)
+        self.max_token_requests.append(max_tokens)
         return self.responses.pop(0)
 
 
@@ -81,6 +83,8 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertEqual(memory_client.model, "translation-model")
         self.assertEqual(memory_client.timeout, 321.0)
         self.assertEqual(memory_client.max_tokens, 6543)
+        self.assertEqual(translation_client.temperature, 0.0)
+        self.assertEqual(memory_client.temperature, 0.0)
 
         memory_env = {
             **fallback_env,
@@ -88,6 +92,7 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
             "MEMORY_THINKING": "enabled",
             "MEMORY_TIMEOUT": "456",
             "MEMORY_MAX_TOKENS": "7654",
+            "MEMORY_TEMPERATURE": "0.25",
         }
         with patch("rushia_memory.translation.opencode.load_dotenv"), patch.dict(os.environ, memory_env, clear=True):
             memory_client = create_memory_client_from_env()
@@ -96,6 +101,7 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertEqual(memory_client.thinking, "enabled")
         self.assertEqual(memory_client.timeout, 456.0)
         self.assertEqual(memory_client.max_tokens, 7654)
+        self.assertEqual(memory_client.temperature, 0.25)
 
     def test_organize_uses_one_minimal_request_and_deterministic_artifact(self) -> None:
         client = _CapturingClient(
@@ -158,12 +164,17 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
                 "allowed_speech_modes",
                 "allowed_temporal_scopes",
                 "output_limits",
+                "input_text_policy",
+                "relationship_policy",
                 "deterministic_defaults",
                 "segments",
             },
         )
         self.assertEqual([segment["segment_index"] for segment in user_payload["segments"]], [12])
+        self.assertIn("ja_raw_text", user_payload["segments"][0])
         self.assertNotIn("known_traits", client.messages[1]["content"])
+        self.assertIn("不可因為只擷取重點而遺失", client.messages[0]["content"])
+        self.assertIn("不可捏造人物關係", client.messages[0]["content"])
         self.assertEqual(payload["selected_segment_count"], 1)
         self.assertEqual(payload["unprocessed_segment_count"], 0)
         self.assertEqual(payload["items"][0]["subject_id"], "uruha_rushia")
@@ -181,6 +192,7 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
                 "segment_index": index,
                 "timestamp": {"start": index, "end": index + 1},
                 "ja_text": "日" * (501 if index == 0 else 1),
+                "ja_raw_text": "原" * (601 if index == 0 else 1),
                 "zh_tw_text": "中" * (501 if index == 0 else 1),
                 "translation_status": "ok",
             }
@@ -227,10 +239,15 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
             first_work = json.loads(work_artifacts[0].read_text(encoding="utf-8"))
 
         self.assertEqual(len(client.requests), 3)
+        self.assertEqual(client.max_token_requests, [4096, 4096, 4096])
         self.assertEqual(
             [[segment["segment_index"] for segment in json.loads(request[1]["content"])["segments"]] for request in client.requests],
             [list(range(15)), list(range(10, 25)), list(range(20, 32))],
         )
+        first_prompt_segments = json.loads(client.requests[0][1]["content"])["segments"]
+        self.assertEqual(len(first_prompt_segments[0]["ja_text"]), 501)
+        self.assertEqual(len(first_prompt_segments[0]["ja_raw_text"]), 601)
+        self.assertEqual(len(first_prompt_segments[0]["zh_tw_text"]), 501)
         self.assertNotIn("max_items", client.requests[0][1]["content"])
         self.assertEqual(payload["selected_segment_count"], 32)
         self.assertEqual(payload["unprocessed_segment_count"], 0)
@@ -239,7 +256,10 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertEqual(resumed_client.requests, [])
         self.assertEqual(resumed["items"], payload["items"])
         self.assertEqual(len(work_artifacts), 3)
-        self.assertEqual(first_work["truncated_segment_count"], 1)
+        self.assertEqual(first_work["truncated_segment_count"], 0)
+        self.assertEqual(first_work["truncation"][0]["ja_text_sent_chars"], 501)
+        self.assertEqual(first_work["truncation"][0]["ja_raw_text_sent_chars"], 601)
+        self.assertFalse(first_work["truncation"][0]["ja_text_truncated"])
         self.assertEqual(first_work["raw_candidate_count"], first_work["accepted_item_count"] + first_work["rejected_item_count"])
 
     def test_window_planner_keeps_tail_without_redundant_window(self) -> None:
@@ -352,6 +372,102 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertEqual(payload["items"][0]["subject_id"], "uruha_rushia")
         self.assertEqual(payload["items"][1]["subject_role"], "external")
         self.assertEqual(payload["items"][1]["memory_level"], "L0")
+
+    def test_relationship_claim_requires_explicit_source_evidence(self) -> None:
+        payload = normalize_memory_payload(
+            {
+                "stream_summary_zh_tw": "窗口摘要",
+                "items": [
+                    {
+                        "summary_zh_tw": "主播與某人是親密朋友。",
+                        "content_type": "social_relation",
+                        "memory_level": "L2",
+                        "subject_role": "primary",
+                        "speech_mode": "direct_statement",
+                        "temporal_scope": "this_stream",
+                        "evidence_segment_indexes": [1],
+                    }
+                ],
+            },
+            source_key="sample",
+            memory_artifact_path="data/memory/sample.memory.json",
+            selected_segments=[
+                {
+                    "segment_index": 1,
+                    "ja_text": "今日は水を飲んだ。",
+                    "ja_raw_text": "今日は水を飲んだ。",
+                    "zh_tw_text": "今天喝了水。",
+                }
+            ],
+            reject_invalid_items=True,
+        )
+
+        self.assertEqual(payload["items"], [])
+        self.assertEqual(payload["rejected_items"], [{"ordinal": 0, "reason_code": "relationship_evidence_missing"}])
+
+    def test_memory_id_ignores_generated_summary_drift(self) -> None:
+        base_item = {
+            "content_type": "autobiographical_episode",
+            "memory_level": "L3",
+            "subject_role": "primary",
+            "speech_mode": "direct_self_report",
+            "temporal_scope": "past",
+            "evidence_segment_indexes": [1],
+        }
+        selected_segments = [
+            {
+                "segment_index": 1,
+                "ja_text": "子供の頃犬を飼っていた。",
+                "ja_raw_text": "子供の頃犬を飼っていた。",
+                "zh_tw_text": "小時候養過狗。",
+            }
+        ]
+        first = normalize_memory_payload(
+            {"stream_summary_zh_tw": "摘要", "items": [{**base_item, "summary_zh_tw": "主播小時候養過狗。"}]},
+            source_key="sample",
+            memory_artifact_path="data/memory/sample.memory.json",
+            selected_segments=selected_segments,
+        )
+        second = normalize_memory_payload(
+            {"stream_summary_zh_tw": "摘要", "items": [{**base_item, "summary_zh_tw": "主播童年曾經飼養過狗。"}]},
+            source_key="sample",
+            memory_artifact_path="data/memory/sample.memory.json",
+            selected_segments=selected_segments,
+        )
+
+        self.assertEqual(first["items"][0]["memory_id"], second["items"][0]["memory_id"])
+
+    def test_temporal_fields_without_source_year_are_not_persisted(self) -> None:
+        payload = normalize_memory_payload(
+            {
+                "stream_summary_zh_tw": "摘要",
+                "items": [
+                    {
+                        "summary_zh_tw": "主播分享童年經驗。",
+                        "content_type": "autobiographical_episode",
+                        "memory_level": "L2",
+                        "subject_role": "primary",
+                        "speech_mode": "direct_self_report",
+                        "temporal_scope": "past",
+                        "valid_from": "2025-04-05",
+                        "evidence_segment_indexes": [1],
+                    }
+                ],
+            },
+            source_key="sample",
+            memory_artifact_path="data/memory/sample.memory.json",
+            selected_segments=[
+                {
+                    "segment_index": 1,
+                    "ja_text": "子供の頃の話です。",
+                    "ja_raw_text": "子供の頃の話です。",
+                    "zh_tw_text": "這是童年時的故事。",
+                }
+            ],
+        )
+
+        self.assertNotIn("valid_from", payload["items"][0])
+        self.assertTrue(payload["items"][0]["needs_review"])
 
 
 if __name__ == "__main__":

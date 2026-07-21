@@ -87,6 +87,7 @@ def build_bilingual_artifact(
         "provider": "opencode" if not dry_run else "dry_run",
         "model": getattr(client, "model", None) if client else None,
         "reasoning_mode": "disabled" if dry_run else getattr(client, "thinking", None),
+        "temperature": None if dry_run else getattr(client, "temperature", None),
         "prompt_version": PROMPT_VERSION_TRANSLATION,
         "context_pack_version": context_pack.get("context_pack_version", CONTEXT_PACK_VERSION),
         "segments": segments,

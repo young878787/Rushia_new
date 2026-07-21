@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
 
-from rushia_memory.cli import build_root_arg_parser, run_translation_memory_sample
+from rushia_memory.cli import _read_reusable_bilingual, build_root_arg_parser, run_translation_memory_sample
 from rushia_memory.io import write_json
 from rushia_memory.validation import validate_translation_memory_outputs
 
@@ -115,6 +116,49 @@ class RushiaMemoryCliTests(unittest.TestCase):
             )
             self.assertEqual(report["counts"]["input_file_count"], 0)
             self.assertEqual(report["counts"]["memory_source_item_count"], 0)
+
+    def test_reusable_bilingual_requires_matching_source_and_model_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.bilingual.json"
+            file_item = {
+                "input_fingerprint": "sha256:source",
+                "selected_segments": [{"segment_index": 4}],
+            }
+            context_pack = {"context_pack_version": "wiki-pack-v1"}
+            client = SimpleNamespace(model="translation-model", thinking="disabled", temperature=0.0)
+            write_json(
+                path,
+                {
+                    "artifact_type": "bilingual_transcript",
+                    "input_fingerprint": "sha256:source",
+                    "prompt_version": "translation-v4-context-window",
+                    "context_pack_version": "wiki-pack-v1",
+                    "model": "translation-model",
+                    "reasoning_mode": "disabled",
+                    "temperature": 0.0,
+                    "segments": [{"segment_index": 4, "translation_status": "ok", "zh_tw_text": "譯文"}],
+                },
+            )
+
+            reusable = _read_reusable_bilingual(
+                path,
+                file_item=file_item,
+                context_pack=context_pack,
+                client=client,
+                dry_run=False,
+            )
+            self.assertIsNotNone(reusable)
+
+            client.temperature = 0.1
+            self.assertIsNone(
+                _read_reusable_bilingual(
+                    path,
+                    file_item=file_item,
+                    context_pack=context_pack,
+                    client=client,
+                    dry_run=False,
+                )
+            )
 
 
 if __name__ == "__main__":

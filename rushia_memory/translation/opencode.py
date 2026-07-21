@@ -30,7 +30,7 @@ class TranslationMemoryClient:
     thinking: str = "disabled"
     timeout: float = 180.0
     max_tokens: int = 4096
-    temperature: float = 0.1
+    temperature: float = 0.0
     _response_failures: list[dict[str, Any]] = field(default_factory=list, init=False, repr=False, compare=False)
 
     def record_response_failure(self, diagnostics: dict[str, Any]) -> None:
@@ -124,7 +124,15 @@ def _create_client_from_env(prefix: str, *, fallback_prefix: str | None = None) 
         thinking=os.getenv(f"{prefix}_THINKING", os.getenv(f"{fallback}_THINKING", os.getenv("OPENCODE_GO_THINKING", "disabled"))),
         timeout=float(os.getenv(f"{prefix}_TIMEOUT", os.getenv(f"{fallback}_TIMEOUT", os.getenv("OPENCODE_GO_TIMEOUT", "180")))),
         max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", os.getenv(f"{fallback}_MAX_TOKENS", os.getenv("OPENCODE_GO_MAX_TOKENS", "4096")))),
-        temperature=0.1,
+        temperature=float(
+            os.getenv(
+                f"{prefix}_TEMPERATURE",
+                os.getenv(
+                    f"{fallback}_TEMPERATURE",
+                    os.getenv("OPENCODE_GO_TEMPERATURE", "0"),
+                ),
+            )
+        ),
     )
 
 
