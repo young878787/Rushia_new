@@ -383,6 +383,7 @@ def _organize_system_prompt() -> str:
             "temporal_scope 只能是 this_stream、current_period、past、historical、long_term、unknown。",
             "每個 item 必須引用輸入中的真實 segment_index；沒有證據時不要輸出人物記憶，可輸出 L0 並說明原因。",
             "不要合併相似主張、不要解決矛盾、不要覆寫過去狀態、不要新增原文沒有的因果。",
+            "context_scope 只能是一句繁體中文情境描述（例如『直播中對特定觀眾的即時感謝與道別』），描述這筆記憶在什麼脈絡下產生；不可使用英文短標籤（如 live_streaming、career_history）、單一英文詞、分類代號或 enum 值。",
             "回應只能有 stream_summary_zh_tw 和 items。items 欄位只可使用 summary_zh_tw、content_type、memory_level、subject_role、speech_mode、temporal_scope、evidence_segment_indexes、context_scope、valid_from、valid_to、inference_type、exclusion_reason、classification_reason。",
             "不可輸出 ID、source、evidence_refs、field、title、predicate、object、分數、tag、entity、graph、review、persona、merge 或 conflict 欄位，也不要輸出 chain-of-thought 或說明文字。",
         ]

@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any
 
@@ -400,7 +401,7 @@ def _build_v2_source_record(
             "temporal_scope": _v2_temporal_scope(memory),
         }
     )
-    context_scope = str(memory.get("context_scope") or "").strip()
+    context_scope = _normalize_context_scope(memory.get("context_scope"))
     if context_scope:
         record["context_scope"] = context_scope
     inference_type = str(memory.get("inference_type") or "").strip()
@@ -518,6 +519,28 @@ def _v2_source_paths(artifact: dict[str, Any]) -> dict[str, str]:
 def _v2_temporal_scope(memory: dict[str, Any]) -> str:
     value = str(memory.get("temporal_scope") or "").strip()
     return value if value in V2_TEMPORAL_SCOPES else "unknown"
+
+
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+
+
+def _normalize_context_scope(value: Any) -> str:
+    """Return a Chinese context description or empty string.
+
+    The contract is: ``context_scope`` is a single 繁體中文情境描述.  Model
+    outputs that look like English short labels (e.g. ``live_streaming``,
+    ``career_history``) are rejected by returning an empty string so the
+    field is omitted from the persisted record.  We never translate or
+    rewrite the value, because doing so risks silently mutating the
+    description.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not _CJK_CHAR_RE.search(text):
+        # No CJK characters at all → treat as English label / enum value.
+        return ""
+    return text
 
 
 def _v2_retrieval_item(source: dict[str, Any]) -> dict[str, Any]:

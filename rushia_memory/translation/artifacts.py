@@ -15,6 +15,9 @@ from rushia_memory.wiki_context import find_glossary_hits
 from .opencode import TranslationMemoryClient, translate_segment
 
 
+TRANSLATION_CONTEXT_RADIUS = 2
+
+
 def build_bilingual_artifact(
     file_item: dict[str, Any],
     context_pack: dict[str, Any],
@@ -26,7 +29,8 @@ def build_bilingual_artifact(
     segments = []
     glossary = context_pack.get("glossary") or []
 
-    for segment in file_item.get("selected_segments", []):
+    selected_segments = list(file_item.get("selected_segments", []))
+    for position, segment in enumerate(selected_segments):
         glossary_hits = find_glossary_hits(segment.get("text", ""), glossary)
         translation_status = "skipped"
         zh_tw_text = ""
@@ -36,7 +40,12 @@ def build_bilingual_artifact(
             if client is None:
                 raise ValueError("client is required when dry_run is false")
             try:
-                translated = translate_segment(client, segment, glossary_hits=glossary_hits)
+                translated = translate_segment(
+                    client,
+                    segment,
+                    glossary_hits=glossary_hits,
+                    context_segments=_translation_context_segments(selected_segments, position),
+                )
                 zh_tw_text = translated["zh_tw_text"]
                 translation_status = translated["translation_status"]
             except Exception as exc:  # noqa: BLE001 - artifact records provider failure per segment.
@@ -82,3 +91,9 @@ def build_bilingual_artifact(
         "context_pack_version": context_pack.get("context_pack_version", CONTEXT_PACK_VERSION),
         "segments": segments,
     }
+
+
+def _translation_context_segments(selected_segments: list[dict[str, Any]], position: int) -> list[dict[str, Any]]:
+    start = max(0, position - TRANSLATION_CONTEXT_RADIUS)
+    end = min(len(selected_segments), position + TRANSLATION_CONTEXT_RADIUS + 1)
+    return selected_segments[start:end]

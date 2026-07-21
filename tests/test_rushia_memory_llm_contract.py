@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rushia_memory.memory_tagger.artifacts import build_stream_memory_artifact
 from rushia_memory.memory_tagger.opencode import organize_stream_memory, normalize_memory_payload, plan_memory_windows
+from rushia_memory.translation.artifacts import build_bilingual_artifact
+from rushia_memory.translation.opencode import create_client_from_env, create_memory_client_from_env
 
 
 class _CapturingClient:
     def __init__(self, response: dict) -> None:
         self.responses = response if isinstance(response, list) else [response]
+        self.max_tokens = 4096
         self.messages: list[dict[str, str]] = []
         self.requests: list[list[dict[str, str]]] = []
 
@@ -22,6 +27,76 @@ class _CapturingClient:
 
 
 class RushiaMemoryLlmContractTests(unittest.TestCase):
+    def test_translation_uses_sliding_context_but_returns_one_target_per_segment(self) -> None:
+        client = _CapturingClient(
+            [
+                {"zh_tw_text": f"譯文 {index}", "translation_status": "ok"}
+                for index in range(5)
+            ]
+        )
+        selected_segments = [
+            {
+                "segment_index": index,
+                "segment_uid": f"segment-{index}",
+                "timestamp": {"start": index, "end": index + 1},
+                "text": f"日文 {index}",
+                "raw_text": f"原始日文 {index}",
+            }
+            for index in range(5)
+        ]
+
+        artifact = build_bilingual_artifact(
+            {
+                "source_path": "data/cleaned/sample.json",
+                "input_fingerprint": "sha256:context-window",
+                "selected_segments": selected_segments,
+            },
+            {"glossary": []},
+            client=client,  # type: ignore[arg-type]
+        )
+
+        payloads = [json.loads(request[1]["content"]) for request in client.requests]
+        self.assertEqual([payload["target_segment"]["segment_index"] for payload in payloads], list(range(5)))
+        self.assertEqual(
+            [[segment["segment_index"] for segment in payload["context_segments"]] for payload in payloads],
+            [[0, 1, 2], [0, 1, 2, 3], [0, 1, 2, 3, 4], [1, 2, 3, 4], [2, 3, 4]],
+        )
+        self.assertTrue(all(set(payload) == {"required_schema", "glossary_hits", "target_segment", "context_segments"} for payload in payloads))
+        self.assertEqual([segment["zh_tw_text"] for segment in artifact["segments"]], [f"譯文 {index}" for index in range(5)])
+        self.assertIn("只翻譯 target_segment", client.requests[2][0]["content"])
+
+    def test_memory_client_uses_memory_controls_and_falls_back_to_translation_controls(self) -> None:
+        fallback_env = {
+            "OPENCODE_GO_API_KEY": "test-key",
+            "TRANSLATION_MODEL": "translation-model",
+            "TRANSLATION_THINKING": "disabled",
+            "TRANSLATION_TIMEOUT": "321",
+            "TRANSLATION_MAX_TOKENS": "6543",
+        }
+        with patch("rushia_memory.translation.opencode.load_dotenv"), patch.dict(os.environ, fallback_env, clear=True):
+            translation_client = create_client_from_env()
+            memory_client = create_memory_client_from_env()
+
+        self.assertEqual(translation_client.model, "translation-model")
+        self.assertEqual(memory_client.model, "translation-model")
+        self.assertEqual(memory_client.timeout, 321.0)
+        self.assertEqual(memory_client.max_tokens, 6543)
+
+        memory_env = {
+            **fallback_env,
+            "MEMORY_MODEL": "memory-model",
+            "MEMORY_THINKING": "enabled",
+            "MEMORY_TIMEOUT": "456",
+            "MEMORY_MAX_TOKENS": "7654",
+        }
+        with patch("rushia_memory.translation.opencode.load_dotenv"), patch.dict(os.environ, memory_env, clear=True):
+            memory_client = create_memory_client_from_env()
+
+        self.assertEqual(memory_client.model, "memory-model")
+        self.assertEqual(memory_client.thinking, "enabled")
+        self.assertEqual(memory_client.timeout, 456.0)
+        self.assertEqual(memory_client.max_tokens, 7654)
+
     def test_organize_uses_one_minimal_request_and_deterministic_artifact(self) -> None:
         client = _CapturingClient(
             {

@@ -95,23 +95,35 @@ class TranslationMemoryClient:
 
 
 def create_client_from_env() -> TranslationMemoryClient:
+    return _create_client_from_env("TRANSLATION")
+
+
+def create_memory_client_from_env() -> TranslationMemoryClient:
+    return _create_client_from_env("MEMORY", fallback_prefix="TRANSLATION")
+
+
+def _create_client_from_env(prefix: str, *, fallback_prefix: str | None = None) -> TranslationMemoryClient:
     load_dotenv()
     api_key = os.getenv("OPENCODE_GO_API_KEY")
     if not api_key:
         raise ValueError("OPENCODE_GO_API_KEY is required")
+    fallback = fallback_prefix or prefix
     return TranslationMemoryClient(
         api_key=api_key,
         url=os.getenv("OPENCODE_GO_CHAT_COMPLETIONS_URL", "https://opencode.ai/zen/go/v1/chat/completions"),
         model=os.getenv(
-            "TRANSLATION_MODEL",
+            f"{prefix}_MODEL",
             os.getenv(
-                "OPENCODE_TRANSLATION_MODEL",
-                os.getenv("PUNCTUATION_MODEL", os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")),
+                f"{fallback}_MODEL",
+                os.getenv(
+                    "OPENCODE_TRANSLATION_MODEL",
+                    os.getenv("PUNCTUATION_MODEL", os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")),
+                ),
             ),
         ),
-        thinking=os.getenv("TRANSLATION_THINKING", os.getenv("OPENCODE_GO_THINKING", "disabled")),
-        timeout=float(os.getenv("TRANSLATION_TIMEOUT", os.getenv("OPENCODE_GO_TIMEOUT", "180"))),
-        max_tokens=int(os.getenv("TRANSLATION_MAX_TOKENS", os.getenv("OPENCODE_GO_MAX_TOKENS", "4096"))),
+        thinking=os.getenv(f"{prefix}_THINKING", os.getenv(f"{fallback}_THINKING", os.getenv("OPENCODE_GO_THINKING", "disabled"))),
+        timeout=float(os.getenv(f"{prefix}_TIMEOUT", os.getenv(f"{fallback}_TIMEOUT", os.getenv("OPENCODE_GO_TIMEOUT", "180")))),
+        max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", os.getenv(f"{fallback}_MAX_TOKENS", os.getenv("OPENCODE_GO_MAX_TOKENS", "4096")))),
         temperature=0.1,
     )
 
@@ -160,7 +172,9 @@ def translate_segment(
     segment: dict[str, Any],
     *,
     glossary_hits: list[dict[str, str]],
+    context_segments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    context_segments = context_segments or [segment]
     messages = [
         {
             "role": "system",
@@ -168,6 +182,8 @@ def translate_segment(
                 "你是日文 VTuber 直播轉錄的繁體中文翻譯器。\n"
                 "只做忠實翻譯，不摘要、不補充、不評論、不修正事實。\n"
                 "優先採用 glossary 的固定譯名。只回傳 JSON object。\n"
+                "請把 context_segments 僅作為語境消歧、代詞還原、斷句與語氣判讀；"
+                "只翻譯 target_segment，絕不可輸出、摘要、合併或補寫其他 context segments。\n"
                 "\n"
                 "【glossary 欄位處理】\n"
                 "- glossary_hits[*].zh 欄位可能含有全形括號註釋，如「潤羽露西婭（VTuber 本名）」\n"
@@ -204,8 +220,18 @@ def translate_segment(
                         "translation_status": "ok|needs_review",
                     },
                     "glossary_hits": glossary_hits,
-                    "ja_text": segment.get("text", ""),
-                    "ja_raw_text": segment.get("raw_text", ""),
+                    "target_segment": {
+                        "segment_index": segment.get("segment_index"),
+                        "ja_text": segment.get("text", ""),
+                        "ja_raw_text": segment.get("raw_text", ""),
+                    },
+                    "context_segments": [
+                        {
+                            "segment_index": context_segment.get("segment_index"),
+                            "ja_text": context_segment.get("text", ""),
+                        }
+                        for context_segment in context_segments
+                    ],
                 },
                 ensure_ascii=False,
             ),
@@ -222,6 +248,7 @@ def translate_segment(
             ja_text=segment.get("text", ""),
             ja_raw_text=segment.get("raw_text", ""),
             glossary_hits=deepcopy(glossary_hits),
+            context_segment_indexes=[context_segment.get("segment_index") for context_segment in context_segments],
         )
         client.record_response_failure(enriched.diagnostics)
         raise enriched from exc

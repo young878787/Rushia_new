@@ -19,7 +19,7 @@ from .io import now_taipei_iso, read_json, write_json
 from .manifest import build_input_manifest
 from .memory_tagger import build_stream_memory_artifact, organize_stream_memory
 from .memory_tagger.opencode import RollingWindowMemoryError
-from .translation import build_bilingual_artifact, create_client_from_env
+from .translation import build_bilingual_artifact, create_client_from_env, create_memory_client_from_env
 from .translation.opencode import TranslationMemoryResponseError
 from .validation import validate_translation_memory_outputs
 from .wiki_context import build_wiki_context_pack
@@ -93,7 +93,8 @@ def run_translation_memory_sample(
         write_json(paths["context"], context_pack)
         events.append({"event": "run_started", "generated_at": now_taipei_iso(), "dry_run": dry_run})
 
-        client = None if dry_run else create_client_from_env()
+        translation_client = None if dry_run else create_client_from_env()
+        memory_client = None if dry_run else create_memory_client_from_env()
         outputs: list[dict[str, Any]] = []
         index_artifacts: dict[str, Any] | None = None
         selected_files = list(manifest["files"])
@@ -108,11 +109,11 @@ def run_translation_memory_sample(
                 bilingual = build_bilingual_artifact(
                     file_item,
                     context_pack,
-                    client=client,
+                    client=translation_client,
                     dry_run=dry_run,
                     progress_callback=lambda _event: progress.update(1),
                 )
-                _drain_client_failures(failures, client, stage="translation", file_item=file_item)
+                _drain_client_failures(failures, translation_client, stage="translation", file_item=file_item)
                 bilingual["bilingual_path"] = _repo_relative_path(bilingual_path, pipeline_root)
                 status_counts = _status_counts(bilingual["segments"])
                 stage_errors: list[str] = []
@@ -121,19 +122,19 @@ def run_translation_memory_sample(
                 if not dry_run and status_counts.get("ok", 0) > 0:
                     try:
                         memory_payload = organize_stream_memory(
-                            client,
+                            memory_client,
                             bilingual,
                             context_pack,
                             memory_artifact_path=_repo_relative_path(memory_path, pipeline_root),
                             work_dir=paths["memory_dir"] / "work",
                         )
                         memory_status = "ok"
-                        _drain_client_failures(failures, client, stage="memory_organizer", file_item=file_item)
+                        _drain_client_failures(failures, memory_client, stage="memory_organizer", file_item=file_item)
                     except Exception as exc:  # noqa: BLE001 - persist a safe, per-source failure record.
                         memory_status = "failed"
                         stage_errors.append(f"memory_organizer_failed: {type(exc).__name__}: {exc}")
                         _collect_failure(failures, exc, stage="memory_organizer", file_item=file_item)
-                        _drain_client_failures(failures, client, stage="memory_organizer", file_item=file_item)
+                        _drain_client_failures(failures, memory_client, stage="memory_organizer", file_item=file_item)
                 elif not dry_run:
                     stage_errors.append("memory_organizer_skipped: no successful translations")
 
@@ -222,7 +223,7 @@ def run_translation_memory_pipeline(**kwargs: Any) -> dict[str, Any]:
 
 def probe_translation_memory() -> dict[str, Any]:
     try:
-        client = create_client_from_env()
+        client = create_memory_client_from_env()
         payload = organize_stream_memory(
             client,
             {

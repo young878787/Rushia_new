@@ -9,8 +9,9 @@ It does not modify `rushia_transcribe`, ASR, VAD, or punctuation behavior.
 ## Environment
 
 Live OpenCode calls share the existing OpenCode URL and API key. Translation
-uses its own model controls so punctuation and translation can switch models,
-thinking mode, timeout, and token budgets independently:
+and memory organization use independent model controls, so punctuation,
+translation, and memory can switch models, thinking mode, timeout, and token
+budgets independently:
 
 ```text
 OPENCODE_GO_API_KEY=
@@ -19,11 +20,22 @@ TRANSLATION_MODEL=deepseek-v4-flash
 TRANSLATION_THINKING=disabled
 TRANSLATION_TIMEOUT=180
 TRANSLATION_MAX_TOKENS=4096
+MEMORY_MODEL=deepseek-v4-flash
+MEMORY_THINKING=disabled
+MEMORY_TIMEOUT=180
+MEMORY_MAX_TOKENS=4096
 ```
 
 `PUNCTUATION_MODEL`, `PUNCTUATION_THINKING`, `PUNCTUATION_TIMEOUT`, and
 `PUNCTUATION_MAX_TOKENS` remain for punctuation only. Legacy `OPENCODE_*` model
-control keys are still accepted as fallbacks during migration.
+control keys are still accepted as fallbacks during migration. If `MEMORY_*` is
+not set, memory organization temporarily falls back to the matching
+`TRANSLATION_*` value.
+
+Translation uses a five-segment sliding context window (two preceding, target,
+two following segments). Context is supplied only for disambiguation; each
+bilingual artifact segment still contains exactly one translation for its own
+target segment.
 
 ## Commands
 

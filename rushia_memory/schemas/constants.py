@@ -28,7 +28,7 @@ ARTIFACT_MEMORY_INDEX_V2 = "memory_index"
 ARTIFACT_MEMORY_SOURCE_INDEX_V2 = "memory_source_index"
 ARTIFACT_MEMORY_INDEX_MANIFEST_V2 = "memory_index_manifest"
 
-PROMPT_VERSION_TRANSLATION = "translation-v3"
+PROMPT_VERSION_TRANSLATION = "translation-v4-context-window"
 PROMPT_VERSION_STREAM_SUMMARY = "stream-summary-v1"
 PROMPT_VERSION_MEMORY_TAGGER = "stream-memory-organizer-v2"
 
