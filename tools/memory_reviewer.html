@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>記憶分類 Review Tool</title>
+  <meta name="description" content="Memory classification review and upgrade tool for Rushia project">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="memory_reviewer.css">
+</head>
+<body>
+
+<!-- ════════════════════════════════════════════════════════
+     Vue App Root
+     ════════════════════════════════════════════════════════ -->
+<div id="app">
+
+  <!-- Header -->
+  <header class="app-header">
+    <div class="header-left">
+      <button v-if="currentView !== 'dashboard'" @click="goBack" class="btn-back">
+        ← 返回總覽
+      </button>
+      <h1 class="app-title">記憶分類 Review</h1>
+      <span v-if="currentView === 'file-list'" class="view-subtitle">
+        / {{ currentFileName }}
+      </span>
+    </div>
+    <div class="header-right">
+      <span v-if="pendingChangeCount > 0" class="change-badge">
+        {{ pendingChangeCount }} 筆變更未儲存
+      </span>
+      <button @click="showSaveDialog = true"
+              :disabled="pendingChangeCount === 0"
+              class="btn btn-primary">
+        💾 儲存
+      </button>
+    </div>
+  </header>
+
+  <!-- Loading -->
+  <div v-if="loading" class="loading-screen">
+    <div class="spinner"></div>
+    <p>載入記憶索引中...</p>
+  </div>
+
+  <!-- Error -->
+  <div v-else-if="error" class="error-screen">
+    <p>⚠️ {{ error }}</p>
+    <p style="font-size:0.85rem; color:var(--text-tertiary);">
+      請確認 memory_server.py 正在執行中
+    </p>
+  </div>
+
+  <!-- Main Content -->
+  <main v-else class="main-content">
+    <dashboard-view
+      v-if="currentView === 'dashboard'"
+      :source-items="sourceItems"
+      :file-groups="fileGroups"
+      :pending-changes="pendingChanges"
+      @select-file="selectFile"
+    ></dashboard-view>
+
+    <file-memory-list
+      v-else-if="currentView === 'file-list'"
+      :items="currentFileItems"
+      :file-name="currentFileName"
+      :pending-changes="pendingChanges"
+      @select-memory="selectMemory"
+      @upgrade="upgradeMemory"
+    ></file-memory-list>
+  </main>
+
+  <!-- Memory Detail Modal -->
+  <memory-detail
+    v-if="selectedMemory"
+    :item="selectedMemory"
+    :bilingual-segment="selectedBilingualSegment"
+    :loading="loadingBilingual"
+    :pending-change="pendingChanges[selectedMemory.source_id]"
+    @close="selectedMemory = null; selectedBilingualSegment = null"
+    @upgrade="upgradeMemory"
+  ></memory-detail>
+
+  <!-- Save Dialog -->
+  <save-dialog
+    v-if="showSaveDialog"
+    :changes="pendingChanges"
+    :source-items="sourceItems"
+    :saving="saving"
+    @confirm="saveChanges"
+    @cancel="showSaveDialog = false"
+  ></save-dialog>
+
+  <!-- Toast -->
+  <div v-if="toast" class="toast" :class="toast.type">
+    {{ toast.message }}
+  </div>
+
+</div>
+
+
+<!-- ════════════════════════════════════════════════════════
+     Component Templates
+     ════════════════════════════════════════════════════════ -->
+
+<!-- Level Badge -->
+<script type="text/x-template" id="level-badge-template">
+  <span class="level-badge"
+        :class="['level-' + level.toLowerCase(), { changed: changed }]">
+    {{ level }}
+  </span>
+</script>
+
+
+<!-- Dashboard View -->
+<script type="text/x-template" id="dashboard-template">
+  <div class="dashboard">
+
+    <!-- Level Stats -->
+    <h2 class="section-title">📊 層級統計</h2>
+    <div class="stats-grid">
+      <div v-for="level in ['L0', 'L1', 'L2', 'L3']"
+           :key="level"
+           class="stat-card"
+           :class="'level-' + level.toLowerCase()">
+        <div class="stat-number">{{ levelStats[level] || 0 }}</div>
+        <level-badge :level="level"></level-badge>
+        <div class="stat-label">{{ levelLabels[level] }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-number" style="color: var(--primary)">{{ total }}</div>
+        <div class="stat-label" style="margin-top: 6px; font-weight: 600;">總計</div>
+      </div>
+    </div>
+
+    <!-- File Cards -->
+    <h2 class="section-title">📁 來源檔案（點擊進入 Review）</h2>
+    <div class="file-cards-grid">
+      <div v-for="group in fileGroups"
+           :key="group.path"
+           class="file-card"
+           @click="$emit('select-file', group.path)">
+        <div class="file-card-name">{{ group.shortName }}</div>
+        <div class="file-card-stats">
+          <span v-for="level in ['L0', 'L1', 'L2', 'L3']"
+                :key="level"
+                v-if="group.levelCounts[level] > 0"
+                class="file-level-pill">
+            <level-badge :level="level"></level-badge>
+            {{ group.levelCounts[level] }}
+          </span>
+        </div>
+        <div class="file-card-total">{{ group.items.length }} 筆記憶</div>
+      </div>
+    </div>
+
+    <!-- Content Type Distribution -->
+    <h2 class="section-title">📋 內容類型分佈</h2>
+    <div class="type-stats">
+      <div v-for="(count, type) in typeStats" :key="type" class="type-bar">
+        <span class="type-label">{{ type }}</span>
+        <div class="type-bar-track">
+          <div class="type-bar-fill" :style="{ width: Math.max(count / total * 100, 2) + '%' }"></div>
+        </div>
+        <span class="type-count">{{ count }}</span>
+      </div>
+    </div>
+
+  </div>
+</script>
+
+
+<!-- File Memory List -->
+<script type="text/x-template" id="file-memory-list-template">
+  <div class="file-memory-list">
+
+    <!-- Filter Bar -->
+    <div class="filter-bar">
+      <div class="filter-group">
+        <span class="filter-label">層級</span>
+        <select v-model="levelFilter" class="filter-select">
+          <option value="all">全部</option>
+          <option value="L0">L0</option>
+          <option value="L1">L1</option>
+          <option value="L2">L2</option>
+          <option value="L3">L3</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <span class="filter-label">類型</span>
+        <select v-model="typeFilter" class="filter-select">
+          <option value="all">全部</option>
+          <option v-for="t in contentTypes" :key="t" :value="t">{{ t }}</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <span class="filter-label">搜尋</span>
+        <input v-model="searchQuery"
+               class="filter-input"
+               placeholder="搜尋 summary / context..."
+               type="text">
+      </div>
+      <span class="filter-count">{{ filteredItems.length }} / {{ items.length }} 筆</span>
+    </div>
+
+    <!-- Memory Cards -->
+    <div class="memory-list">
+      <div v-for="item in filteredItems"
+           :key="item.source_id"
+           class="memory-card"
+           :class="{ 'has-change': hasChange(item) }"
+           @click="$emit('select-memory', item)">
+
+        <div class="memory-card-level">
+          <level-badge :level="getEffectiveLevel(item)" :changed="hasChange(item)"></level-badge>
+        </div>
+
+        <div class="memory-card-body">
+          <div class="memory-card-summary">{{ item.summary_zh_tw }}</div>
+          <div class="memory-card-meta">
+            <span class="memory-card-scope">{{ item.context_scope }}</span>
+            <span class="content-type-tag">{{ item.content_type }}</span>
+            <span class="memory-card-id">{{ shortId(item.source_id) }}</span>
+          </div>
+        </div>
+
+        <div class="memory-card-actions" @click.stop>
+          <button v-for="level in ['L0','L1','L2','L3']"
+                  :key="level"
+                  v-if="level !== getEffectiveLevel(item)"
+                  class="btn btn-sm btn-ghost"
+                  :style="{ color: 'var(--level-' + level.toLowerCase() + ')' }"
+                  @click="$emit('upgrade', item.source_id, level, '')"
+                  :title="'變更為 ' + level">
+            {{ level }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="filteredItems.length === 0" class="loading-screen" style="min-height: 30vh">
+        <p>沒有符合條件的記憶項</p>
+      </div>
+    </div>
+
+  </div>
+</script>
+
+
+<!-- Memory Detail -->
+<script type="text/x-template" id="memory-detail-template">
+  <div class="detail-overlay" @click.self="$emit('close')">
+    <div class="detail-panel">
+
+      <!-- Header -->
+      <div class="detail-header">
+        <div class="detail-title">
+          <level-badge :level="effectiveLevel" :changed="!!pendingChange"></level-badge>
+          &nbsp;記憶詳情
+        </div>
+        <button class="detail-close" @click="$emit('close')" title="關閉">✕</button>
+      </div>
+
+      <!-- Body -->
+      <div class="detail-body">
+
+        <!-- Summary -->
+        <div>
+          <h3 class="section-title" style="border:none; padding:0; margin-bottom:8px;">總結</h3>
+          <p style="font-size: 1rem; line-height: 1.7;">{{ item.summary_zh_tw }}</p>
+        </div>
+
+        <!-- Context -->
+        <div v-if="item.context_scope">
+          <h3 class="section-title" style="border:none; padding:0; margin-bottom:8px;">簡介</h3>
+          <p style="font-size: 0.9rem; color: var(--text-secondary); line-height: 1.6;">
+            {{ item.context_scope }}
+          </p>
+        </div>
+
+        <!-- Bilingual Text -->
+        <div class="bilingual-section">
+          <div class="bilingual-header">🔤 翻譯對照（原文 ↔ 翻譯）</div>
+          <div v-if="loading" class="bilingual-loading">
+            <div class="spinner" style="margin:0 auto;"></div>
+            <p style="margin-top:8px;">載入翻譯文本...</p>
+          </div>
+          <div v-else-if="bilingualSegment" class="bilingual-content">
+            <div class="bilingual-col">
+              <div class="bilingual-col-label">日文原文</div>
+              <div class="bilingual-text ja">{{ bilingualSegment.ja_text }}</div>
+            </div>
+            <div class="bilingual-col">
+              <div class="bilingual-col-label">中文翻譯</div>
+              <div class="bilingual-text">{{ bilingualSegment.zh_tw_text }}</div>
+            </div>
+          </div>
+          <div v-else class="bilingual-loading">
+            <p style="color: var(--text-tertiary);">無對應翻譯文本</p>
+          </div>
+        </div>
+
+        <!-- Metadata -->
+        <div>
+          <h3 class="section-title" style="border:none; padding:0; margin-bottom:8px;">📌 中繼資料</h3>
+          <div class="meta-grid">
+            <div v-for="field in metaFields" :key="field.key" class="meta-item">
+              <div class="meta-key">{{ field.label }}</div>
+              <div class="meta-value">{{ field.value }}</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Upgrade Section -->
+        <div class="upgrade-section">
+          <div class="upgrade-title">
+            ⬆️ 調整層級
+            <span v-if="pendingChange" style="font-size:0.78rem; color:var(--accent);">
+              (已變更: {{ pendingChange.originalLevel }} → {{ pendingChange.newLevel }})
+            </span>
+          </div>
+
+          <div class="upgrade-controls">
+            <div class="upgrade-field">
+              <label>目標層級</label>
+              <select v-model="targetLevel" class="filter-select">
+                <option value="" disabled>選擇層級...</option>
+                <option v-for="l in availableLevels" :key="l" :value="l">{{ l }}</option>
+              </select>
+            </div>
+
+            <div class="upgrade-field" style="flex:1;">
+              <label>分類原因（可選，留空則標記 manually_upgraded）</label>
+              <textarea v-model="customReason"
+                        placeholder="輸入新的分類原因...（可選）"
+                        rows="2"></textarea>
+            </div>
+
+            <button class="btn btn-accent"
+                    :disabled="!targetLevel"
+                    @click="submitUpgrade">
+              確認變更
+            </button>
+
+            <button v-if="pendingChange"
+                    class="btn"
+                    @click="revert">
+              ↩ 還原
+            </button>
+          </div>
+
+          <!-- Upgrade History -->
+          <div v-if="upgradeHistory.length > 0" class="upgrade-history">
+            <div class="upgrade-history-title">變更紀錄</div>
+            <div v-for="(h, idx) in upgradeHistory" :key="idx" class="upgrade-history-item">
+              <level-badge :level="h.from"></level-badge>
+              <span class="upgrade-arrow">→</span>
+              <level-badge :level="h.to"></level-badge>
+              <span>{{ h.reason }}</span>
+              <span style="color:var(--text-tertiary); font-size:0.72rem;">
+                {{ new Date(h.timestamp).toLocaleString('zh-TW') }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</script>
+
+
+<!-- Save Dialog -->
+<script type="text/x-template" id="save-dialog-template">
+  <div class="dialog-overlay" @click.self="$emit('cancel')">
+    <div class="dialog-panel">
+      <div class="dialog-header">
+        <h2>💾 確認儲存</h2>
+      </div>
+      <div class="dialog-body">
+        <p style="margin-bottom: 16px; color: var(--text-secondary); font-size: 0.85rem;">
+          以下 {{ changeList.length }} 筆變更將寫入 source_index.json 和 memory_index.json：
+        </p>
+        <div class="change-list">
+          <div v-for="change in changeList" :key="change.sourceId" class="change-item">
+            <div class="change-item-summary">{{ change.summary }}</div>
+            <div class="change-item-detail">
+              <level-badge :level="change.fromLevel"></level-badge>
+              <span class="upgrade-arrow">→</span>
+              <level-badge :level="change.toLevel"></level-badge>
+              <span v-if="change.reason !== 'manually_upgraded'"
+                    style="color:var(--text-tertiary); font-size:0.75rem;">
+                {{ change.reason }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button class="btn" @click="$emit('cancel')" :disabled="saving">取消</button>
+        <button class="btn btn-primary" @click="$emit('confirm')" :disabled="saving">
+          <span v-if="saving">儲存中...</span>
+          <span v-else>確認儲存</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</script>
+
+
+<!-- ════════════════════════════════════════════════════════
+     Scripts
+     ════════════════════════════════════════════════════════ -->
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script src="js/api.js"></script>
+<script src="js/components.js"></script>
+<script src="js/app.js"></script>
+
+</body>
+</html>
