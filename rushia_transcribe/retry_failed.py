@@ -225,6 +225,8 @@ async def retry_failed_chunks_async(
             timeout=args.timeout,
             system_prompt=asr_system_prompt,
             verbose=False,
+            api_key=getattr(args, "asr_api_key", None) or None,
+            model=getattr(args, "asr_model_name", None) or None,
         )
         if raw_text is None:
             return {

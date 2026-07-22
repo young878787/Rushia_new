@@ -176,6 +176,8 @@ async def process_audio_async(
                         max_retries=0,
                         timeout=args.timeout,
                         system_prompt=asr_system_prompt,
+                        api_key=getattr(args, "asr_api_key", None) or None,
+                        model=getattr(args, "asr_model_name", None) or None,
                     )
                     if raw_text is None:
                         if attempt < vllm_max_retries:
