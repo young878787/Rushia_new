@@ -1,9 +1,15 @@
 /**
  * Memory Reviewer — Vue App Entry
  * Creates the Vue 3 app, registers components, and mounts.
+ *
+ * dataSource: 'raw' | 'reviewed'
+ *   raw      → 載入 source_index.json + memory_index.json（原始資料）
+ *   reviewed → 載入 reviewed_index.json（review 後產出，可再編輯）
  */
 
 /* eslint-disable no-undef */
+
+const LEVEL_ORDER = { L3: 0, L2: 1, L1: 2, L0: 3 };
 
 const app = Vue.createApp({
   data() {
@@ -12,9 +18,14 @@ const app = Vue.createApp({
       sourceIndex: null,
       memoryIndex: null,
       manifest: null,
+      reviewedIndex: null,
+
+      // Data source toggle
+      dataSource: 'raw',           // 'raw' | 'reviewed'
+      reviewedExists: false,       // reviewed_index.json 是否存在
 
       // UI state
-      currentView: 'dashboard',   // 'dashboard' | 'file-list'
+      currentView: 'dashboard',    // 'dashboard' | 'file-list'
       selectedFilePath: null,
       selectedMemory: null,
       selectedBilingualSegment: null,
@@ -30,11 +41,18 @@ const app = Vue.createApp({
       // Toast
       toast: null,
       toastTimer: null,
+
+      // Hot-reload heartbeat
+      _serverId: null,
+      _heartbeatTimer: null,
     };
   },
 
   computed: {
     sourceItems() {
+      if (this.dataSource === 'reviewed' && this.reviewedIndex) {
+        return this.reviewedIndex.items || [];
+      }
       return this.sourceIndex?.items || [];
     },
 
@@ -78,6 +96,7 @@ const app = Vue.createApp({
     // ── Data Loading ───────────────────────────────────────
 
     async loadData() {
+      // 永遠載入 raw 資料
       const [sourceIndex, memoryIndex, manifest] = await Promise.all([
         MemoryAPI.fetchIndex('source_index.json'),
         MemoryAPI.fetchIndex('memory_index.json'),
@@ -86,6 +105,38 @@ const app = Vue.createApp({
       this.sourceIndex = sourceIndex;
       this.memoryIndex = memoryIndex;
       this.manifest = manifest;
+
+      // 嘗試載入 reviewed 資料（不存在時靜默忽略）
+      try {
+        const reviewedIndex = await MemoryAPI.fetchIndex('reviewed_index.json');
+        this.reviewedIndex = reviewedIndex;
+        this.reviewedExists = true;
+      } catch {
+        this.reviewedIndex = null;
+        this.reviewedExists = false;
+      }
+    },
+
+    switchDataSource(source) {
+      if (source === this.dataSource) return;
+      if (source === 'reviewed' && !this.reviewedExists) {
+        this.showToast('error', 'reviewed_index.json 尚未產出，請先在 raw 模式下儲存變更');
+        return;
+      }
+
+      // 有未儲存的變更時警告
+      if (this.pendingChangeCount > 0) {
+        if (!confirm(`有 ${this.pendingChangeCount} 筆未儲存變更，切換將會捨棄。確定？`)) {
+          return;
+        }
+      }
+
+      this.dataSource = source;
+      this.pendingChanges = {};
+      this.selectedMemory = null;
+      this.selectedBilingualSegment = null;
+      this.currentView = 'dashboard';
+      this.selectedFilePath = null;
     },
 
     // ── Navigation ─────────────────────────────────────────
@@ -170,22 +221,20 @@ const app = Vue.createApp({
     async saveChanges() {
       this.saving = true;
       try {
-        const updatedSourceIndex = this.buildUpdatedSourceIndex();
-        const updatedMemoryIndex = this.buildUpdatedMemoryIndex(updatedSourceIndex);
+        const reviewedIndex = this.buildReviewedIndex();
         const reviewLog = this.buildReviewLog();
 
         await MemoryAPI.save({
-          'source_index.json': updatedSourceIndex,
-          'memory_index.json': updatedMemoryIndex,
+          'reviewed_index.json': reviewedIndex,
           'review_log.json': reviewLog,
         });
 
-        // Update local data
-        this.sourceIndex = updatedSourceIndex;
-        this.memoryIndex = updatedMemoryIndex;
+        // 更新本地資料
+        this.reviewedIndex = reviewedIndex;
+        this.reviewedExists = true;
         this.pendingChanges = {};
         this.showSaveDialog = false;
-        this.showToast('success', `已儲存 ${reviewLog.changes.length} 筆變更`);
+        this.showToast('success', `已儲存 ${reviewLog.changes.length} 筆變更至 reviewed_index.json`);
       } catch (e) {
         console.error('Save failed:', e);
         this.showToast('error', `儲存失敗: ${e.message}`);
@@ -194,11 +243,18 @@ const app = Vue.createApp({
       }
     },
 
-    buildUpdatedSourceIndex() {
-      const updated = JSON.parse(JSON.stringify(this.sourceIndex));
-      updated.generated_at = new Date().toISOString();
+    /**
+     * 建立 reviewed_index.json — 沿用 source_index.json 的 schema，套用 pending changes。
+     * items 排序：L3 → L2 → L1 → L0
+     */
+    buildReviewedIndex() {
+      // 基礎資料來源：如果已在 reviewed 模式，以 reviewedIndex 為底；否則用 sourceIndex
+      const baseItems = this.dataSource === 'reviewed' && this.reviewedIndex
+        ? JSON.parse(JSON.stringify(this.reviewedIndex.items))
+        : JSON.parse(JSON.stringify(this.sourceIndex.items));
 
-      for (const item of updated.items) {
+      // 套用 pending changes
+      for (const item of baseItems) {
         const change = this.pendingChanges[item.source_id];
         if (!change) continue;
 
@@ -233,64 +289,21 @@ const app = Vue.createApp({
         });
       }
 
-      return updated;
-    },
-
-    buildUpdatedMemoryIndex(updatedSourceIndex) {
-      const updated = JSON.parse(JSON.stringify(this.memoryIndex));
-      updated.generated_at = new Date().toISOString();
-      updated.source_artifact = 'source_index.json';
-
-      // Rebuild items: include all L1+ from source_index
-      const l1PlusItems = updatedSourceIndex.items.filter(
-        item => item.memory_level !== 'L0'
-      );
-
-      // Build existing memory_index lookup by source_id
-      const existingBySourceId = {};
-      updated.items.forEach(mi => { existingBySourceId[mi.source_id] = mi; });
-
-      const newItems = l1PlusItems.map(si => {
-        const existing = existingBySourceId[si.source_id];
-        if (existing) {
-          // Update level if changed
-          return { ...existing, memory_level: si.memory_level };
-        }
-        // New entry (was L0, now upgraded)
-        return {
-          memory_id: si.output_memory_id || si.source_memory_id,
-          summary_zh_tw: si.summary_zh_tw,
-          content_type: si.content_type,
-          memory_level: si.memory_level,
-          subject_id: si.subject_id,
-          temporal_scope: si.temporal_scope,
-          source_id: si.source_id,
-          context_scope: si.context_scope,
-          valid_from: si.valid_from,
-          valid_to: si.valid_to,
-          inference_type: si.inference_type,
-        };
+      // 排序：L3 → L2 → L1 → L0，同 level 保持原順序
+      baseItems.sort((a, b) => {
+        const valA = LEVEL_ORDER[a.memory_level] !== undefined ? LEVEL_ORDER[a.memory_level] : 9;
+        const valB = LEVEL_ORDER[b.memory_level] !== undefined ? LEVEL_ORDER[b.memory_level] : 9;
+        return valA - valB;
       });
 
-      updated.items = newItems;
-      updated.item_count = newItems.length;
-
-      // Recalculate level counts
-      const levelCounts = {};
-      newItems.forEach(item => {
-        levelCounts[item.memory_level] = (levelCounts[item.memory_level] || 0) + 1;
-      });
-      updated.level_counts = levelCounts;
-
-      // Recalculate content type counts
-      const typeCounts = {};
-      newItems.forEach(item => {
-        const t = item.content_type || 'unknown';
-        typeCounts[t] = (typeCounts[t] || 0) + 1;
-      });
-      updated.content_type_counts = typeCounts;
-
-      return updated;
+      // 沿用 source_index.json 的 schema
+      return {
+        schema_version: this.sourceIndex.schema_version || 2,
+        artifact_type: this.sourceIndex.artifact_type || 'memory_source_index',
+        generated_at: new Date().toISOString(),
+        item_count: baseItems.length,
+        items: baseItems,
+      };
     },
 
     buildReviewLog() {
@@ -334,6 +347,23 @@ const app = Vue.createApp({
       this.toast = { type, message };
       this.toastTimer = setTimeout(() => { this.toast = null; }, 3500);
     },
+
+    // ── Hot-reload heartbeat ───────────────────────────────
+
+    startHeartbeat() {
+      this._heartbeatTimer = setInterval(async () => {
+        const id = await MemoryAPI.heartbeat();
+        if (id === null) return; // server 不可達，忽略
+        if (this._serverId === null) {
+          // 第一次連線，記錄 ID
+          this._serverId = id;
+        } else if (id !== this._serverId) {
+          // server 已重啟，自動刷新
+          console.log('🔄 Server 已重啟，自動重新載入頁面...');
+          location.reload();
+        }
+      }, 2000);
+    },
   },
 
   async mounted() {
@@ -344,6 +374,15 @@ const app = Vue.createApp({
       console.error('Failed to load data:', e);
     } finally {
       this.loading = false;
+    }
+
+    // 啟動 heartbeat 偵測
+    this.startHeartbeat();
+  },
+
+  beforeUnmount() {
+    if (this._heartbeatTimer) {
+      clearInterval(this._heartbeatTimer);
     }
   },
 });

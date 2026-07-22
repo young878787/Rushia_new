@@ -27,6 +27,9 @@
       <span v-if="currentView === 'file-list'" class="view-subtitle">
         / {{ currentFileName }}
       </span>
+      <span v-if="dataSource === 'reviewed'" class="source-indicator reviewed">
+        reviewed 模式
+      </span>
     </div>
     <div class="header-right">
       <span v-if="pendingChangeCount > 0" class="change-badge">
@@ -138,7 +141,22 @@
     </div>
 
     <!-- File Cards -->
-    <h2 class="section-title">📁 來源檔案（點擊進入 Review）</h2>
+    <div class="source-section-header">
+      <h2 class="section-title">📁 來源檔案（點擊進入 Review）</h2>
+      <div class="source-toggle">
+        <button class="source-toggle-btn"
+                :class="{ active: $root.dataSource === 'raw' }"
+                @click="$root.switchDataSource('raw')">
+          📄 Raw
+        </button>
+        <button class="source-toggle-btn"
+                :class="{ active: $root.dataSource === 'reviewed', disabled: !$root.reviewedExists }"
+                :disabled="!$root.reviewedExists && $root.dataSource !== 'reviewed'"
+                @click="$root.switchDataSource('reviewed')">
+          ✅ Reviewed
+        </button>
+      </div>
+    </div>
     <div class="file-cards-grid">
       <div v-for="group in fileGroups"
            :key="group.path"
@@ -382,7 +400,7 @@
       </div>
       <div class="dialog-body">
         <p style="margin-bottom: 16px; color: var(--text-secondary); font-size: 0.85rem;">
-          以下 {{ changeList.length }} 筆變更將寫入 source_index.json 和 memory_index.json：
+          以下 {{ changeList.length }} 筆變更將寫入 reviewed_index.json（不影響原始資料）：
         </p>
         <div class="change-list">
           <div v-for="change in changeList" :key="change.sourceId" class="change-item">

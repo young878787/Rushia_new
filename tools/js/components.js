@@ -100,12 +100,19 @@ function registerComponents(app) {
           );
         }
 
-        // Sort: L3 first, then L2, L1, L0
-        const levelOrder = { L3: 0, L2: 1, L1: 2, L0: 3 };
+        // Sort: L3 first, then L2, L1, L0 (與大小寫無關且更安全)
+        const levelOrder = { 'L3': 0, 'L2': 1, 'L1': 2, 'L0': 3 };
         result = [...result].sort((a, b) => {
-          const la = this.pendingChanges[a.source_id]?.newLevel || a.memory_level;
-          const lb = this.pendingChanges[b.source_id]?.newLevel || b.memory_level;
-          return (levelOrder[la] || 9) - (levelOrder[lb] || 9);
+          const getLevel = (item) => {
+            const change = this.pendingChanges?.[item.source_id];
+            const rawLvl = change ? change.newLevel : item.memory_level;
+            return String(rawLvl || 'L0').toUpperCase().trim();
+          };
+          const la = getLevel(a);
+          const lb = getLevel(b);
+          const valA = levelOrder[la] !== undefined ? levelOrder[la] : 9;
+          const valB = levelOrder[lb] !== undefined ? levelOrder[lb] : 9;
+          return valA - valB;
         });
 
         return result;
