@@ -3,6 +3,7 @@
 從 corpus 挖掘 Rushia 名字變體、Pekora 名字變體、streaming jargon,
 建立 ASR 規則以外的「名稱/術語標準化」規則。
 """
+
 from __future__ import annotations
 
 import json

@@ -24,12 +24,7 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
 def _parse_timestamp(timestamp_text: str) -> float:
     hours_text, minutes_text, seconds_text = timestamp_text.split(":")
     seconds_whole, millis_text = seconds_text.split(".")
-    return (
-        int(hours_text) * 3600
-        + int(minutes_text) * 60
-        + int(seconds_whole)
-        + int(millis_text) / 1000.0
-    )
+    return int(hours_text) * 3600 + int(minutes_text) * 60 + int(seconds_whole) + int(millis_text) / 1000.0
 
 
 def _move_file(source: Path, target: Path) -> str:
@@ -84,8 +79,7 @@ def _synthesize_chunk_log_from_output(
         return False
 
     failed_chunk_indices = {
-        int(issue.get("chunk_index", -1))
-        for issue in audio_record.get("errors", {}).get("asr_failed_chunks", [])
+        int(issue.get("chunk_index", -1)) for issue in audio_record.get("errors", {}).get("asr_failed_chunks", [])
     }
     chunk_log_path.parent.mkdir(parents=True, exist_ok=True)
     with chunk_log_path.open("w", encoding="utf-8") as fh:
@@ -109,9 +103,9 @@ def _synthesize_chunk_log_from_output(
 
 
 def migrate_legacy_outputs(
-    wav_dir: Path = Path("wav"),
+    wav_dir: Path = Path("data/audio/wav"),
     legacy_output_dir: Path = Path("srt"),
-    data_dir: Path = Path("data"),
+    data_dir: Path = Path("data/raw"),
     logs_root: Path = Path("logs/transcribe_runs"),
 ) -> dict[str, int]:
     """將舊的 srt outputs / partial logs 搬到新的 data / logs contract。"""
@@ -218,8 +212,6 @@ def migrate_legacy_outputs(
                 summary["updated_reports"] += 1
 
     if legacy_output_dir.exists():
-        summary["remaining_legacy_partials"] = sum(
-            1 for _ in legacy_output_dir.rglob("*.partial.jsonl")
-        )
+        summary["remaining_legacy_partials"] = sum(1 for _ in legacy_output_dir.rglob("*.partial.jsonl"))
 
     return summary

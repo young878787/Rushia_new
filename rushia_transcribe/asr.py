@@ -43,9 +43,7 @@ def _vllm_retry_wait(attempt: int) -> float:
     return VLLM_RETRY_WAITS[-1]
 
 
-def _classify_clean_failure(
-    raw_text: str | None, cleaned: str, lowered: str
-) -> str | None:
+def _classify_clean_failure(raw_text: str | None, cleaned: str, lowered: str) -> str | None:
     """依序判斷清理後文字為何被視為無效，回傳原因字串。"""
     if raw_text is None:
         return "vllm_returned_null"
@@ -111,6 +109,8 @@ def transcribe_chunk(
     max_retries: int = 3,
     timeout: int = 300,
     system_prompt: str = ASR_SYSTEM_PROMPT,
+    api_key: str | None = None,
+    model: str | None = None,
 ) -> str | None:
     """
     呼叫 vLLM /v1/chat/completions 轉譯單一音檔片段。
@@ -118,15 +118,21 @@ def transcribe_chunk(
     發生 HTTPError、ConnectionError、Timeout 時會進行重試，
     重試間隔固定為 5 / 10 / 15 秒，最多重試 max_retries 次（共 max_retries + 1 次嘗試）。
 
+    ``api_key``：vLLM 啟動時若用 ``--api-key`` 強制認證，於此帶入；留空時不送 Authorization header。
+    ``model``：vLLM 端掛載的模型 id；多模型時必填，單一模型可留空。
+
     保留此同步版本供單次呼叫或外部腳本使用；pipeline 內部改走 async 批次。
     """
     url = f"{base_url}/v1/chat/completions"
     headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
 
     data = build_asr_request_payload(
         build_audio_content(audio_path),
         system_prompt,
         temperature=0.1,
+        model=model,
     )
 
     retry_exceptions = (
@@ -163,11 +169,16 @@ async def transcribe_chunk_async(
     timeout: int = 300,
     system_prompt: str = ASR_SYSTEM_PROMPT,
     verbose: bool = True,
+    api_key: str | None = None,
+    model: str | None = None,
 ) -> tuple[str | None, str | None, str | None]:
     """
     非同步轉譯單一音檔片段，配合 Semaphore 控制併發數。
     發生 ClientError、ResponseError、Server 端錯誤、Timeout 或回應無法解析時會進行重試，
     重試間隔固定為 5 / 10 / 15 秒。
+
+    ``api_key``：vLLM 啟動時若用 ``--api-key`` 強制認證，於此帶入；留空時不送 Authorization header。
+    ``model``：vLLM 端掛載的模型 id；多模型時必填，單一模型可留空。
 
     回傳 (text, reason, detail)：成功時 (cleaned_text, None, None)；
     失敗時 (None, reason, detail)，reason 為診斷分類字串，例如
@@ -184,7 +195,11 @@ async def transcribe_chunk_async(
             build_audio_content(audio_path),
             system_prompt,
             temperature=0.0,
+            model=model,
         )
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
 
         for attempt in range(max_retries + 1):
             if attempt > 0:
@@ -194,7 +209,12 @@ async def transcribe_chunk_async(
                 await asyncio.sleep(wait)
 
             try:
-                async with session.post(url, json=data, timeout=timeout_obj) as response:
+                async with session.post(
+                    url,
+                    json=data,
+                    headers=headers,
+                    timeout=timeout_obj,
+                ) as response:
                     response.raise_for_status()
                     raw_body = await response.text()
             except aiohttp.ClientResponseError as exc:

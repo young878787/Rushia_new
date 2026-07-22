@@ -36,9 +36,14 @@ def build_asr_request_payload(
     audio_content: dict[str, Any],
     system_prompt: str,
     temperature: float,
+    model: str | None = None,
 ) -> dict[str, Any]:
-    """建立 vLLM OpenAI-compatible chat completions payload。"""
-    return {
+    """建立 vLLM OpenAI-compatible chat completions payload。
+
+    ``model`` 為可選；當 vLLM 伺服器只掛載單一模型時可不帶，由伺服器自動選擇；
+    若伺服器同時掛多個模型，請明確帶入模型 id（例如 ``ASR_MODEL_NAME``）。
+    """
+    payload: dict[str, Any] = {
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": [audio_content]},
@@ -46,3 +51,6 @@ def build_asr_request_payload(
         "temperature": temperature,
         "max_tokens": ASR_MAX_TOKENS,
     }
+    if model:
+        payload["model"] = model
+    return payload

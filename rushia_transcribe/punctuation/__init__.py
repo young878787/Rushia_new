@@ -45,10 +45,7 @@ def _validate_punctuation_length(text: str, punctuated: str, provider: str) -> N
     """避免標點模型改寫內容太多。"""
     length_diff_ratio = abs(len(punctuated) - len(text)) / max(len(text), 1)
     if length_diff_ratio > 0.25:
-        raise ValueError(
-            f"{provider} punctuation text length diff ratio too large "
-            f"({length_diff_ratio * 100:.1f}%)"
-        )
+        raise ValueError(f"{provider} punctuation text length diff ratio too large ({length_diff_ratio * 100:.1f}%)")
 
 
 def add_punctuation(

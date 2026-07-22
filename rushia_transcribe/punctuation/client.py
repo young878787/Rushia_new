@@ -11,13 +11,8 @@ import requests
 
 from ..config import (
     PUNCTUATION_PROVIDER,
-    PUNCTUATION_MODEL,
     GOOGLE_PUNCTUATION_MODEL,
-    OPENCODE_GO_PUNCTUATION_MODEL,
     OPENCODE_GO_CHAT_COMPLETIONS_URL,
-    OPENCODE_GO_THINKING,
-    OPENCODE_GO_MAX_TOKENS,
-    OPENCODE_GO_TIMEOUT,
     PUNCTUATION_RETRY_WAITS,
 )
 
@@ -25,6 +20,7 @@ from ..config import (
 @dataclass(frozen=True)
 class PunctuationClient:
     """標點 provider 的最小執行設定。"""
+
     provider: str
     google_client: genai.Client | None = None
     opencode_api_key: str | None = None
@@ -85,28 +81,28 @@ def create_gemini_client() -> genai.Client:
 
 # 可重試的錯誤類型
 _RETRYABLE_EXCEPTIONS = (
-    google_exceptions.TooManyRequests,        # 429
-    google_exceptions.ResourceExhausted,      # 429 (gRPC equivalent)
-    google_exceptions.InternalServerError,    # 500
-    google_exceptions.ServiceUnavailable,     # 503
-    google_exceptions.DeadlineExceeded,       # 504 / timeout
-    google_exceptions.Aborted,               # 連線中斷
+    google_exceptions.TooManyRequests,  # 429
+    google_exceptions.ResourceExhausted,  # 429 (gRPC equivalent)
+    google_exceptions.InternalServerError,  # 500
+    google_exceptions.ServiceUnavailable,  # 503
+    google_exceptions.DeadlineExceeded,  # 504 / timeout
+    google_exceptions.Aborted,  # 連線中斷
     requests.exceptions.ConnectionError,
     requests.exceptions.Timeout,
     requests.exceptions.HTTPError,
     ConnectionError,
     TimeoutError,
-    ValueError,                               # 補標點長度或內容不符預期之邏輯錯誤，亦進行重試
+    ValueError,  # 補標點長度或內容不符預期之邏輯錯誤，亦進行重試
 )
 
 # 不可重試的錯誤（立即放棄，不浪費重試配額）
 _NON_RETRYABLE_GOOGLE_EXCEPTIONS = (
-    google_exceptions.BadRequest,            # 400
-    google_exceptions.Forbidden,             # 403
-    google_exceptions.Unauthenticated,       # 401
-    google_exceptions.NotFound,              # 404
-    google_exceptions.InvalidArgument,       # 400 (gRPC equivalent)
-    google_exceptions.PermissionDenied,      # 403 (gRPC equivalent)
+    google_exceptions.BadRequest,  # 400
+    google_exceptions.Forbidden,  # 403
+    google_exceptions.Unauthenticated,  # 401
+    google_exceptions.NotFound,  # 404
+    google_exceptions.InvalidArgument,  # 400 (gRPC equivalent)
+    google_exceptions.PermissionDenied,  # 403 (gRPC equivalent)
 )
 
 _NON_RETRYABLE_HTTP_STATUSES = {400, 401, 403, 404}
@@ -142,10 +138,13 @@ def _is_non_retryable_error(exc: Exception) -> bool:
 
 def _is_rate_limit_error(exc: Exception) -> bool:
     """判斷例外是否為速率限制（429）錯誤，需要較長的退避等待。"""
-    if isinstance(exc, (
-        google_exceptions.TooManyRequests,
-        google_exceptions.ResourceExhausted,
-    )):
+    if isinstance(
+        exc,
+        (
+            google_exceptions.TooManyRequests,
+            google_exceptions.ResourceExhausted,
+        ),
+    ):
         return True
 
     if isinstance(exc, requests.exceptions.HTTPError):

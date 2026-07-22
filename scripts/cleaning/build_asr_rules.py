@@ -3,6 +3,7 @@
 每條規則包含:錯誤 ja → 正確 ja、zh 說明、example_before/after。
 同時記錄詞彙表中所有 ja 在語料中的命中次數。
 """
+
 from __future__ import annotations
 
 import json
@@ -53,16 +54,18 @@ def build_asr_rules(vocab: list[dict[str, str]]) -> list[dict[str, Any]]:
         # 為了保守,只在錯誤 ja 長度 >= 2 時啟用
         if len(wrong_ja) < 2:
             continue
-        rules.append({
-            "rule_id": f"R{len(rules)+1:03d}",
-            "type": "asr_error",
-            "wrong_ja": wrong_ja,
-            "right_ja": right_ja,
-            "zh_explanation": zh,
-            "risk_level": "low",
-            "auto_apply": True,
-            "reason": "詞彙表明確登錄為 ASR 誤辨模式;以正確日文形態替換,語意不變。",
-        })
+        rules.append(
+            {
+                "rule_id": f"R{len(rules) + 1:03d}",
+                "type": "asr_error",
+                "wrong_ja": wrong_ja,
+                "right_ja": right_ja,
+                "zh_explanation": zh,
+                "risk_level": "low",
+                "auto_apply": True,
+                "reason": "詞彙表明確登錄為 ASR 誤辨模式;以正確日文形態替換,語意不變。",
+            }
+        )
     return rules
 
 
@@ -89,7 +92,9 @@ def main() -> int:
         r["example_after"] = f"...{r['right_ja']}..."
         r["validation_after"] = f"text 中不再含 {r['wrong_ja']} (可重新 grep 驗證)"
     for r in rules:
-        print(f"  {r['rule_id']}  {r['wrong_ja']:12s} → {r['right_ja']:20s}  命中 {r['hit_count']}x  ({r['zh_explanation']})")
+        print(
+            f"  {r['rule_id']}  {r['wrong_ja']:12s} → {r['right_ja']:20s}  命中 {r['hit_count']}x  ({r['zh_explanation']})"
+        )
     print(f"\n總規則數: {len(rules)}")
     print(f"ASR 規則總命中次數: {sum(r['hit_count'] for r in rules)}")
 

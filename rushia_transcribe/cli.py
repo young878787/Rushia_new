@@ -9,10 +9,12 @@ from pathlib import Path
 from .config import (
     DEFAULT_ASR_VOCAB_PATH,
     DEFAULT_ASR_VOCAB_LIMIT,
+    DEFAULT_ASR_BASE_URL,
+    ASR_API_KEY,
+    ASR_MODEL_NAME,
     PUNCTUATION_PROVIDER,
     PUNCTUATION_MODEL,
     GOOGLE_PUNCTUATION_MODEL,
-    OPENCODE_GO_PUNCTUATION_MODEL,
 )
 from .vocab import load_asr_vocab_terms, build_asr_system_prompt
 from .asr import check_vllm_server
@@ -23,20 +25,30 @@ from .run_log import BatchRunLog, make_run_id
 
 def parse_args() -> argparse.Namespace:
     """解析命令列參數。"""
-    parser = argparse.ArgumentParser(
-        description="日文雜談音檔批次轉譯 Pipeline"
-    )
+    parser = argparse.ArgumentParser(description="日文雜談音檔批次轉譯 Pipeline")
     parser.add_argument(
         "--audio",
         type=str,
         default=None,
-        help="指定單一 .wav 路徑（不指定則掃描 wav/ 全部）",
+        help="指定單一 .wav 路徑（不指定則掃描 data/audio/wav/ 全部）",
     )
     parser.add_argument(
         "--base-url",
         type=str,
-        default="http://localhost:8000",
-        help="vLLM 伺服器位址（預設：http://localhost:8000）",
+        default=DEFAULT_ASR_BASE_URL,
+        help=f"vLLM ASR 伺服器位址（預設：{DEFAULT_ASR_BASE_URL}；可用 ASR_BASE_URL 環境變數覆寫）",
+    )
+    parser.add_argument(
+        "--asr-api-key",
+        type=str,
+        default=ASR_API_KEY,
+        help="vLLM ASR API key（預設讀 ASR_API_KEY 環境變數；留空不帶 Authorization header）",
+    )
+    parser.add_argument(
+        "--asr-model-name",
+        type=str,
+        default=ASR_MODEL_NAME,
+        help="vLLM ASR 模型 id（預設讀 ASR_MODEL_NAME 環境變數；留空由 vLLM 端自動選）",
     )
     parser.add_argument(
         "--force",
@@ -153,13 +165,10 @@ async def main_async() -> None:
     from .punctuation.client import load_env, create_punctuation_client
 
     if args.punctuation_model == PUNCTUATION_MODEL:
-        args.punctuation_model = (
-            os.getenv("PUNCTUATION_MODEL")
-            or (
-                os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", OPENCODE_GO_PUNCTUATION_MODEL)
-                if args.punctuation_provider == "opencode"
-                else os.getenv("GEMINI_PUNCTUATION_MODEL", GOOGLE_PUNCTUATION_MODEL)
-            )
+        args.punctuation_model = os.getenv("PUNCTUATION_MODEL") or (
+            os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")
+            if args.punctuation_provider == "opencode"
+            else os.getenv("GEMINI_PUNCTUATION_MODEL", GOOGLE_PUNCTUATION_MODEL)
         )
 
     load_env(args.punctuation_provider)
@@ -171,30 +180,25 @@ async def main_async() -> None:
     )
     asr_system_prompt = build_asr_system_prompt(asr_vocab_terms)
     if asr_vocab_terms:
-        print(
-            f"📚 ASR 詞彙提示已載入 {len(asr_vocab_terms)} 筆："
-            f"{args.asr_vocab_path}"
-        )
+        print(f"📚 ASR 詞彙提示已載入 {len(asr_vocab_terms)} 筆：{args.asr_vocab_path}")
     else:
         print("📚 ASR 詞彙提示未載入，使用預設 prompt")
 
     punctuation_client = create_punctuation_client(args.punctuation_provider)
+    print(f"🤖 標點 provider 已建立：{args.punctuation_provider}（模型：{args.punctuation_model}）")
+
+    print(f"🔌 檢查 vLLM ASR 伺服器：{args.base_url}")
     print(
-        f"🤖 標點 provider 已建立：{args.punctuation_provider}"
-        f"（模型：{args.punctuation_model}）"
+        f"🤖 ASR 設定：model={args.asr_model_name or '(由 vLLM 自動選擇)'}，"
+        f"api_key={'已設定' if args.asr_api_key else '未設定（不帶 Authorization）'}"
     )
-
-    print(f"🔌 檢查 vLLM 伺服器：{args.base_url}")
     if not check_vllm_server(args.base_url):
-        print(
-            f"⚠️ 警告：vLLM 伺服器 {args.base_url} 似乎未就緒，"
-            f"將繼續嘗試處理"
-        )
+        print(f"⚠️ 警告：vLLM ASR 伺服器 {args.base_url} 似乎未就緒，將繼續嘗試處理")
     else:
-        print("✅ vLLM 伺服器就緒")
+        print("✅ vLLM ASR 伺服器就緒")
 
-    wav_dir = Path("wav")
-    data_dir = Path("data")
+    wav_dir = Path("data/audio/wav")
+    data_dir = Path("data/raw")
     data_dir.mkdir(parents=True, exist_ok=True)
 
     migration_summary = migrate_legacy_outputs(

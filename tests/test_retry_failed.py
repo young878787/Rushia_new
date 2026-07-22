@@ -65,24 +65,30 @@ class RetryFailedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             chunk_log_path = Path(tmp) / "chunk_results.jsonl"
             chunk_log_path.write_text(
-                "\n".join([
-                    json.dumps({
-                        "chunk_index": 1,
-                        "start_seconds": 0.0,
-                        "end_seconds": 1.0,
-                        "text": "old",
-                        "failed": True,
-                        "punctuation_failed": False,
-                    }),
-                    json.dumps({
-                        "chunk_index": 2,
-                        "start_seconds": 1.0,
-                        "end_seconds": 2.0,
-                        "text": "",
-                        "failed": True,
-                        "punctuation_failed": False,
-                    }),
-                ])
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "chunk_index": 1,
+                                "start_seconds": 0.0,
+                                "end_seconds": 1.0,
+                                "text": "old",
+                                "failed": True,
+                                "punctuation_failed": False,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "chunk_index": 2,
+                                "start_seconds": 1.0,
+                                "end_seconds": 2.0,
+                                "text": "",
+                                "failed": True,
+                                "punctuation_failed": False,
+                            }
+                        ),
+                    ]
+                )
                 + "\n",
                 encoding="utf-8",
             )
@@ -98,10 +104,7 @@ class RetryFailedTests(unittest.TestCase):
             )
 
             self.assertEqual(result["status"], "patched")
-            rows = [
-                json.loads(line)
-                for line in chunk_log_path.read_text(encoding="utf-8").splitlines()
-            ]
+            rows = [json.loads(line) for line in chunk_log_path.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(rows[1]["text"], "patched")
             self.assertFalse(rows[1]["failed"])
             self.assertTrue(rows[1]["punctuation_failed"])
@@ -111,24 +114,30 @@ class RetryFailedTests(unittest.TestCase):
             chunk_log_path = Path(tmp) / "chunk_results.jsonl"
             output_path = Path(tmp) / "sample.json"
             chunk_log_path.write_text(
-                "\n".join([
-                    json.dumps({
-                        "chunk_index": 2,
-                        "start_seconds": 10.0,
-                        "end_seconds": 12.0,
-                        "text": "second",
-                        "failed": False,
-                        "punctuation_failed": False,
-                    }),
-                    json.dumps({
-                        "chunk_index": 1,
-                        "start_seconds": 0.0,
-                        "end_seconds": 1.0,
-                        "text": "first",
-                        "failed": False,
-                        "punctuation_failed": False,
-                    }),
-                ])
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "chunk_index": 2,
+                                "start_seconds": 10.0,
+                                "end_seconds": 12.0,
+                                "text": "second",
+                                "failed": False,
+                                "punctuation_failed": False,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "chunk_index": 1,
+                                "start_seconds": 0.0,
+                                "end_seconds": 1.0,
+                                "text": "first",
+                                "failed": False,
+                                "punctuation_failed": False,
+                            }
+                        ),
+                    ]
+                )
                 + "\n",
                 encoding="utf-8",
             )
@@ -147,14 +156,16 @@ class RetryFailedTests(unittest.TestCase):
             chunk_log_path = Path(tmp) / "chunk_results.jsonl"
             output_path = Path(tmp) / "sample.json"
             chunk_log_path.write_text(
-                json.dumps({
-                    "chunk_index": 1,
-                    "start_seconds": 0.0,
-                    "end_seconds": 1.5,
-                    "text": "same schema",
-                    "failed": False,
-                    "punctuation_failed": True,
-                })
+                json.dumps(
+                    {
+                        "chunk_index": 1,
+                        "start_seconds": 0.0,
+                        "end_seconds": 1.5,
+                        "text": "same schema",
+                        "failed": False,
+                        "punctuation_failed": True,
+                    }
+                )
                 + "\n",
                 encoding="utf-8",
             )
@@ -163,14 +174,16 @@ class RetryFailedTests(unittest.TestCase):
 
             self.assertEqual(
                 json.loads(output_path.read_text(encoding="utf-8")),
-                build_final_output_data([
-                    {
-                        "start_seconds": 0.0,
-                        "end_seconds": 1.5,
-                        "text": "same schema",
-                        "punctuation_failed": True,
-                    }
-                ]),
+                build_final_output_data(
+                    [
+                        {
+                            "start_seconds": 0.0,
+                            "end_seconds": 1.5,
+                            "text": "same schema",
+                            "punctuation_failed": True,
+                        }
+                    ]
+                ),
             )
 
 

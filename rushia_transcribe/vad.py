@@ -58,11 +58,6 @@ def vad_detect_segments(wav_path: Path, model: Any) -> list[Segment]:
         device = torch.device("cpu")
     samples = samples.to(device)
 
-    timestamps = get_speech_timestamps(
-        samples, model, sampling_rate=TARGET_SAMPLE_RATE
-    )
+    timestamps = get_speech_timestamps(samples, model, sampling_rate=TARGET_SAMPLE_RATE)
 
-    return [
-        {"start": ts["start"] / TARGET_SAMPLE_RATE, "end": ts["end"] / TARGET_SAMPLE_RATE}
-        for ts in timestamps
-    ]
+    return [{"start": ts["start"] / TARGET_SAMPLE_RATE, "end": ts["end"] / TARGET_SAMPLE_RATE} for ts in timestamps]

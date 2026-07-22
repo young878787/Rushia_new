@@ -21,7 +21,11 @@ Thumbs.db
 
 # Generated logs / reports
 /logs/
-/reports/
+/report
+/reports/rag_eval/
+
+# RAG evaluation workspaces contain raw questions, evidence, and model outputs.
+/rushia_rag_eval/workspace/
 /python-audio-separator/logs/
 
 # Temporary audio processing outputs
@@ -34,5 +38,9 @@ Thumbs.db
 # Generated transcription data
 /data/
 /data_cleaned/
+/data_translated/
+/data_memory/
 .agents/skills/
 .agent/
+rag_storage/
+lightrag.log

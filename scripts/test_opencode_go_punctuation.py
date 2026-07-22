@@ -52,6 +52,17 @@ SYSTEM_PROMPT = (
 )
 
 
+def env_value(name: str, fallback_name: str | None, default: str) -> str:
+    value = os.getenv(name)
+    if value:
+        return value
+    if fallback_name:
+        fallback_value = os.getenv(fallback_name)
+        if fallback_value:
+            return fallback_value
+    return default
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Probe OpenCode Go chat/completions for Japanese punctuation output.",
@@ -77,8 +88,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--model",
-        default=os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", DEFAULT_MODEL),
-        help=f"OpenCode Go model id. Default: env OPENCODE_GO_PUNCTUATION_MODEL or {DEFAULT_MODEL}.",
+        default=env_value("PUNCTUATION_MODEL", "OPENCODE_GO_PUNCTUATION_MODEL", DEFAULT_MODEL),
+        help=f"Model id. Default: env PUNCTUATION_MODEL or {DEFAULT_MODEL}.",
     )
     parser.add_argument(
         "--url",
@@ -88,14 +99,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--timeout",
         type=float,
-        default=180.0,
-        help="HTTP request timeout seconds. Default: 180.",
+        default=float(env_value("PUNCTUATION_TIMEOUT", "OPENCODE_GO_TIMEOUT", "180")),
+        help="HTTP request timeout seconds. Default: env PUNCTUATION_TIMEOUT or 180.",
     )
     parser.add_argument(
         "--max-tokens",
         type=int,
-        default=1200,
-        help="Maximum output tokens. Use this to catch prompt drift. Default: 1200.",
+        default=int(env_value("PUNCTUATION_MAX_TOKENS", "OPENCODE_GO_MAX_TOKENS", "1200")),
+        help="Maximum output tokens. Use this to catch prompt drift. Default: env PUNCTUATION_MAX_TOKENS or 1200.",
     )
     parser.add_argument(
         "--temperature",
@@ -106,8 +117,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--thinking",
         choices=["disabled", "enabled", "omit"],
-        default="disabled",
-        help="DeepSeek thinking mode control. Default: disabled.",
+        default=env_value("PUNCTUATION_THINKING", "OPENCODE_GO_THINKING", "disabled"),
+        help="DeepSeek thinking mode control. Default: env PUNCTUATION_THINKING or disabled.",
     )
     parser.add_argument(
         "--reasoning-effort",

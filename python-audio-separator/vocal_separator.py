@@ -5,9 +5,9 @@ r"""
 流程：
     1. 掃描 audio/雜談 下所有音檔（.m4a / .webm / .mp3 / .wav / .flac 等）
     2. 跳過 < 2 分鐘的短音檔（記錄到日誌）
-    3. 使用 ffmpeg 轉換為 PCM_16 WAV（暫存到 wav/雜談/temp）
+    3. 使用 ffmpeg 轉換為 PCM_16 WAV（暫存到 data/audio/wav/雜談/temp）
     4. 使用 audio-separator + BS-RoFormer MDXC 模型分離人聲
-    5. 輸出人聲 WAV 到 wav/雜談/
+    5. 輸出人聲 WAV 到 data/audio/wav/雜談/
     6. 清理暫存檔案
 
 使用方式：
@@ -44,14 +44,11 @@ from tqdm import tqdm
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 AUDIO_INPUT_DIR = PROJECT_ROOT / "audio" / "雜談"
-WAV_OUTPUT_DIR = PROJECT_ROOT / "wav" / "雜談"
+WAV_OUTPUT_DIR = PROJECT_ROOT / "data" / "audio" / "wav" / "雜談"
 TEMP_DIR = WAV_OUTPUT_DIR / "temp"
 LOG_DIR = PROJECT_ROOT / "python-audio-separator" / "logs"
 DEFAULT_BENCHMARK_FILE = (
-    PROJECT_ROOT
-    / "audio"
-    / "遊戲"
-    / "【スーパーマリオブラザーズ】１０回死んだら終了【潤羽るしあ⧸ホロライブ】 (2).webm"
+    PROJECT_ROOT / "audio" / "遊戲" / "【スーパーマリオブラザーズ】１０回死んだら終了【潤羽るしあ⧸ホロライブ】 (2).webm"
 )
 
 # 支援的音檔副檔名
@@ -70,8 +67,8 @@ DEFAULT_MDXC_PITCH_SHIFT = 0
 DEFAULT_NORMALIZATION = 0.9
 
 # 重試設定
-MAX_RETRIES = 3             # 最大重試次數
-RETRY_BASE_WAIT = 5         # 重試基礎等待秒數（指數退避：5, 10, 20...）
+MAX_RETRIES = 3  # 最大重試次數
+RETRY_BASE_WAIT = 5  # 重試基礎等待秒數（指數退避：5, 10, 20...）
 
 # 要跳過的子目錄名稱
 SKIP_SUBDIRS = {"only vioce", "only voice"}
@@ -102,10 +99,12 @@ def setup_logging() -> logging.Logger:
     # 檔案 handler
     file_handler = logging.FileHandler(str(log_file), encoding="utf-8")
     file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(logging.Formatter(
-        "%(asctime)s | %(levelname)-8s | %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    ))
+    file_handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s | %(levelname)-8s | %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
 
     # Console handler
     console_handler = logging.StreamHandler(sys.stdout)
@@ -156,9 +155,12 @@ def get_audio_duration_seconds(file_path: Path) -> float | None:
         result = subprocess.run(
             [
                 "ffprobe",
-                "-v", "quiet",
-                "-show_entries", "format=duration",
-                "-of", "csv=p=0",
+                "-v",
+                "quiet",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
                 str(file_path),
             ],
             capture_output=True,
@@ -184,36 +186,36 @@ def filter_by_duration(
     qualified = []
     skipped_records = []
 
-    logger.info(f"⏱️  檢查音檔長度（門檻：{min_duration:.0f} 秒 = {min_duration/60:.1f} 分鐘）...")
+    logger.info(f"⏱️  檢查音檔長度（門檻：{min_duration:.0f} 秒 = {min_duration / 60:.1f} 分鐘）...")
 
     for f in tqdm(audio_files, desc="檢查音檔長度", unit="file"):
         duration = get_audio_duration_seconds(f)
 
         if duration is None:
             logger.warning(f"⚠️  無法讀取長度，跳過：{f.name}")
-            skipped_records.append({
-                "file": f.name,
-                "reason": "無法讀取音檔長度",
-                "duration_seconds": None,
-            })
+            skipped_records.append(
+                {
+                    "file": f.name,
+                    "reason": "無法讀取音檔長度",
+                    "duration_seconds": None,
+                }
+            )
             continue
 
         if duration < min_duration:
-            logger.info(
-                f"⏭️  跳過（{duration:.1f}s < {min_duration:.0f}s）：{f.name}"
+            logger.info(f"⏭️  跳過（{duration:.1f}s < {min_duration:.0f}s）：{f.name}")
+            skipped_records.append(
+                {
+                    "file": f.name,
+                    "reason": f"長度不足（{duration:.1f}s < {min_duration:.0f}s）",
+                    "duration_seconds": round(duration, 1),
+                }
             )
-            skipped_records.append({
-                "file": f.name,
-                "reason": f"長度不足（{duration:.1f}s < {min_duration:.0f}s）",
-                "duration_seconds": round(duration, 1),
-            })
             continue
 
         qualified.append(f)
 
-    logger.info(
-        f"✅ 合格 {len(qualified)} 個，跳過 {len(skipped_records)} 個"
-    )
+    logger.info(f"✅ 合格 {len(qualified)} 個，跳過 {len(skipped_records)} 個")
     return qualified, skipped_records
 
 
@@ -260,9 +262,7 @@ def convert_to_pcm16_wav(
         try:
             if attempt > 0:
                 wait = RETRY_BASE_WAIT * (2 ** (attempt - 1))
-                logger.warning(
-                    f"⏳ 轉換重試 {attempt}/{max_retries}，等待 {wait}s：{input_path.name}"
-                )
+                logger.warning(f"⏳ 轉換重試 {attempt}/{max_retries}，等待 {wait}s：{input_path.name}")
                 time.sleep(wait)
 
             logger.debug(f"🔄 轉換中：{input_path.name}")
@@ -272,11 +272,14 @@ def convert_to_pcm16_wav(
                 [
                     "ffmpeg",
                     "-hide_banner",
-                    "-loglevel", "error",
+                    "-loglevel",
+                    "error",
                     "-y",
-                    "-i", str(input_path),
+                    "-i",
+                    str(input_path),
                     "-vn",
-                    "-acodec", "pcm_s16le",
+                    "-acodec",
+                    "pcm_s16le",
                     str(output_path),
                 ],
                 capture_output=True,
@@ -288,21 +291,15 @@ def convert_to_pcm16_wav(
 
             elapsed = time.time() - start_time
             file_size_mb = output_path.stat().st_size / (1024 * 1024)
-            logger.info(
-                f"✅ 轉換完成：{input_path.name} → {file_size_mb:.1f} MB（{elapsed:.1f}s）"
-            )
+            logger.info(f"✅ 轉換完成：{input_path.name} → {file_size_mb:.1f} MB（{elapsed:.1f}s）")
             return output_path
 
         except Exception as e:
-            logger.error(
-                f"❌ 轉換失敗（第 {attempt + 1}/{max_retries + 1} 次）：{input_path.name} — {e}"
-            )
+            logger.error(f"❌ 轉換失敗（第 {attempt + 1}/{max_retries + 1} 次）：{input_path.name} — {e}")
             logger.debug(f"   Traceback:\n{traceback.format_exc()}")
 
             if attempt == max_retries:
-                logger.error(
-                    f"🚫 轉換最終失敗（已重試 {max_retries} 次）：{input_path.name}"
-                )
+                logger.error(f"🚫 轉換最終失敗（已重試 {max_retries} 次）：{input_path.name}")
                 # 清理可能的損壞輸出檔
                 if output_path.exists():
                     output_path.unlink(missing_ok=True)
@@ -406,37 +403,27 @@ def separate_vocal_file(
             if attempt > 0:
                 wait = RETRY_BASE_WAIT * (2 ** (attempt - 1))
                 logger.warning(
-                    f"⏳ [{file_idx}/{total}] 分離重試 {attempt}/{max_retries}，"
-                    f"等待 {wait}s：{wav_path.name}"
+                    f"⏳ [{file_idx}/{total}] 分離重試 {attempt}/{max_retries}，等待 {wait}s：{wav_path.name}"
                 )
                 time.sleep(wait)
 
-            logger.info(
-                f"🎵 [{file_idx}/{total}] 分離中：{wav_path.name}（{file_size_mb:.0f} MB）"
-            )
+            logger.info(f"🎵 [{file_idx}/{total}] 分離中：{wav_path.name}（{file_size_mb:.0f} MB）")
             start_time = time.time()
 
             output_files = separator.separate(str(wav_path))
 
             elapsed = time.time() - start_time
-            logger.info(
-                f"✅ [{file_idx}/{total}] 分離完成：{wav_path.stem}"
-                f"（耗時 {_format_elapsed(elapsed)}）"
-            )
+            logger.info(f"✅ [{file_idx}/{total}] 分離完成：{wav_path.stem}（耗時 {_format_elapsed(elapsed)}）")
             logger.debug(f"   輸出檔案：{output_files}")
             return True
 
         except Exception as e:
             logger.error(
-                f"❌ [{file_idx}/{total}] 分離失敗"
-                f"（第 {attempt + 1}/{max_retries + 1} 次）：{wav_path.name} — {e}"
+                f"❌ [{file_idx}/{total}] 分離失敗（第 {attempt + 1}/{max_retries + 1} 次）：{wav_path.name} — {e}"
             )
             logger.debug(f"   Traceback:\n{traceback.format_exc()}")
 
-    logger.error(
-        f"🚫 [{file_idx}/{total}] 分離最終失敗"
-        f"（已重試 {max_retries} 次）：{wav_path.name}"
-    )
+    logger.error(f"🚫 [{file_idx}/{total}] 分離最終失敗（已重試 {max_retries} 次）：{wav_path.name}")
     return False
 
 
@@ -495,8 +482,7 @@ def separate_vocals(
 
     total_elapsed = time.time() - pipeline_start
     logger.info(
-        f"🏁 分離階段完成：成功 {len(succeeded)}，失敗 {len(failed)}"
-        f"（總耗時 {_format_elapsed(total_elapsed)}）"
+        f"🏁 分離階段完成：成功 {len(succeeded)}，失敗 {len(failed)}（總耗時 {_format_elapsed(total_elapsed)}）"
     )
 
     return succeeded, failed
@@ -858,7 +844,7 @@ def log_acceleration_status(logger: logging.Logger) -> None:
     if torch.cuda.is_available():
         device_name = torch.cuda.get_device_name(0)
         props = torch.cuda.get_device_properties(0)
-        vram_gb = props.total_memory / (1024 ** 3)
+        vram_gb = props.total_memory / (1024**3)
         logger.info(f"   GPU：{device_name}（VRAM {vram_gb:.1f} GB）")
 
     providers = ort.get_available_providers()
@@ -890,10 +876,7 @@ def parse_args() -> argparse.Namespace:
         nargs="?",
         const=str(DEFAULT_BENCHMARK_FILE),
         default=None,
-        help=(
-            "針對單一音檔測 ffmpeg 轉檔與人聲分離耗時；"
-            f"不帶路徑時使用預設測試檔：{DEFAULT_BENCHMARK_FILE}"
-        ),
+        help=(f"針對單一音檔測 ffmpeg 轉檔與人聲分離耗時；不帶路徑時使用預設測試檔：{DEFAULT_BENCHMARK_FILE}"),
     )
     parser.add_argument(
         "--benchmark-keep-temp",
@@ -913,10 +896,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULT_MDXC_BATCH_SIZE,
         dest="mdxc_batch_size",
-        help=(
-            "MDXC 每批推理數量（舊 alias：--mdx-batch-size）。"
-            "RTX 5060 Ti 16G 建議 4 起測，仍有餘裕可試 8"
-        ),
+        help=("MDXC 每批推理數量（舊 alias：--mdx-batch-size）。RTX 5060 Ti 16G 建議 4 起測，仍有餘裕可試 8"),
     )
     parser.add_argument(
         "--mdxc-segment-size",
@@ -1011,9 +991,7 @@ def main() -> None:
     output_dir = Path(args.output_dir)
     temp_dir = output_dir / "temp"
     mdxc_segment_size = args.mdxc_segment_size or DEFAULT_MDXC_SEGMENT_SIZE
-    mdxc_override_model_segment_size = (
-        args.mdxc_override_model_segment_size or args.mdxc_segment_size is not None
-    )
+    mdxc_override_model_segment_size = args.mdxc_override_model_segment_size or args.mdxc_segment_size is not None
     mdxc_params = {
         "segment_size": mdxc_segment_size,
         "override_model_segment_size": mdxc_override_model_segment_size,
@@ -1086,9 +1064,7 @@ def main() -> None:
         return
 
     # ── 過濾：長度門檻 ──
-    qualified, skipped_records = filter_by_duration(
-        audio_files, args.min_duration, logger
-    )
+    qualified, skipped_records = filter_by_duration(audio_files, args.min_duration, logger)
     if not qualified:
         logger.info("所有音檔都不符合長度門檻，結束。")
         write_summary_log(skipped_records, [], [], logger)

@@ -31,14 +31,10 @@ class CleanAsrTextTests(unittest.TestCase):
         )
 
     def test_rejects_prompt_leak(self) -> None:
-        self.assertIsNone(
-            clean_asr_text("常見專有名詞與用語，聽到相近發音時請優先使用以下日文表記")
-        )
+        self.assertIsNone(clean_asr_text("常見專有名詞與用語，聽到相近發音時請優先使用以下日文表記"))
 
     def test_reports_detail_for_prompt_leak(self) -> None:
-        cleaned, reason, detail = clean_asr_text_with_reason(
-            "language English<asr_text>常見専有名詞与用語"
-        )
+        cleaned, reason, detail = clean_asr_text_with_reason("language English<asr_text>常見専有名詞与用語")
 
         self.assertIsNone(cleaned)
         self.assertEqual(reason, "prompt_leak_detected")
@@ -47,9 +43,7 @@ class CleanAsrTextTests(unittest.TestCase):
         self.assertIn("cleaned_excerpt='常見専有名詞与用語'", detail)
 
     def test_reports_detail_for_empty_after_cleanup(self) -> None:
-        cleaned, reason, detail = clean_asr_text_with_reason(
-            "language Japanese<asr_text>"
-        )
+        cleaned, reason, detail = clean_asr_text_with_reason("language Japanese<asr_text>")
 
         self.assertIsNone(cleaned)
         self.assertEqual(reason, "empty_after_cleanup")
