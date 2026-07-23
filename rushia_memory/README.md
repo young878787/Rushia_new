@@ -50,7 +50,7 @@ source evidence are rejected during normalization.
 Canonical package CLI:
 
 ```powershell
-python -m rushia_memory run --input-dir data/cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
+python -m rushia_memory run --dry-run --limit-files 5 --limit-segments-per-file 3
 ```
 
 Repo-root convenience wrapper:
@@ -59,22 +59,52 @@ Repo-root convenience wrapper:
 python translation_memory_pipeline.py --input-dir data/cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
 ```
 
-Runtime reports default to `logs/translation_memory/<run_id>/` and the terminal
+> The package CLI uses fixed paths (`data/cleaned/` for input,
+> `data/translated/` for bilingual output, `data/memory/` for memory output,
+> `logs/translation_memory/` for reports). The legacy `--input-dir`,
+> `--category`, `--run-id`, `--report-path`, and `--manifest-path` flags are
+> no longer accepted; passing them prints a hint to stderr but does not abort
+> the run.
+
+Runtime reports default to `logs/translation_memory/` and the terminal
 stays compact by default: a visible `tqdm` progress bar plus the final summary.
-Use `--no-progress` when you want a fully quiet run, or override paths with
-`--report-path` / `--manifest-path` / `--review-highlights-json-path` /
-`--review-highlights-md-path`.
+Use `--no-progress` when you want a fully quiet run.
 
 Live 5-file full workflow sample, requires `OPENCODE_GO_API_KEY`:
 
 ```powershell
-python -m rushia_memory run --input-dir data/cleaned --category 雜談 --limit-files 5
+python -m rushia_memory run --limit-files 5
 ```
 
 Use `--limit-segments-per-file` for human-friendly sampling across several
 files. Use `--limit-segments` only for cheaper global segment-level probes.
 Omit both segment limits when the goal is to review complete per-file
 translation, stream summary, and memory tagging quality.
+
+### Resuming an interrupted run
+
+Long runs frequently crash on a few unusually long CJK source filenames
+(`OSError: [Errno 36] File name too long` was the original symptom) or
+transient OpenCode timeouts. To avoid re-paying the LLM cost for every
+already-completed source, the pipeline tracks per-source progress in
+`logs/translation_memory/resume_state.json`. Each source whose
+`<stem>.bilingual.json` and `<stem>.memory.json` artifacts are already on disk
+and recorded in the resume state is skipped on the next run:
+
+```powershell
+# First attempt — runs everything.
+python -m rushia_memory run
+
+# After a crash — only processes sources without both artifacts on disk.
+python -m rushia_memory run --resume
+
+# Force a clean slate (drops the previous resume state before the run starts).
+python -m rushia_memory run --resume --reset-resume
+```
+
+Stale atomic-write temp files (both the old long-prefix leftovers and the new
+`.rushia.*.tmp` files) are swept on startup so a crashed run never leaves the
+working tree in a broken state.
 
 Probe live OpenCode auth and JSON contract:
 

@@ -1,7 +1,4 @@
 # Python 相依套件（ffmpeg 需額外系統安裝）
-silero-vad
-torch
-torchaudio
 pydub
 requests>=2.32.0
 aiohttp>=3.9.0

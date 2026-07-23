@@ -15,10 +15,11 @@ from .indexing import (
     refresh_memory_index_v2,
     write_memory_index_v2_artifacts,
 )
-from .io import now_taipei_iso, read_json, write_json
+from .io import cleanup_stale_temp_files, now_taipei_iso, read_json, write_json
 from .manifest import build_input_manifest
 from .memory_tagger import build_stream_memory_artifact, organize_stream_memory
 from .memory_tagger.opencode import RollingWindowMemoryError
+from .resume import load_resume_state, update_resume_state
 from .schemas import CONTEXT_PACK_VERSION, PROMPT_VERSION_TRANSLATION
 from .translation import build_bilingual_artifact, create_client_from_env, create_memory_client_from_env
 from .translation.opencode import TranslationMemoryResponseError
@@ -37,6 +38,7 @@ DEFAULT_STATUS_PATH = f"{DEFAULT_LOG_ROOT}/pipeline_status.json"
 DEFAULT_REPORT_PATH = f"{DEFAULT_LOG_ROOT}/pipeline_report.json"
 DEFAULT_EVENTS_PATH = f"{DEFAULT_LOG_ROOT}/pipeline_events.json"
 DEFAULT_LLM_FAILURES_PATH = f"{DEFAULT_LOG_ROOT}/llm_failures.json"
+DEFAULT_RESUME_STATE_PATH = f"{DEFAULT_LOG_ROOT}/resume_state.json"
 DEFAULT_CLASSIFICATION_ISSUES_PATH = "reports/memory_index/classification_issues.json"
 DEFAULT_VALIDATION_PATH = "reports/memory_index/validation.json"
 
@@ -55,14 +57,23 @@ def run_translation_memory_sample(
     context_path: str | Path = DEFAULT_CONTEXT_PATH,
     classification_issues_path: str | Path = DEFAULT_CLASSIFICATION_ISSUES_PATH,
     validation_path: str | Path = DEFAULT_VALIDATION_PATH,
+    resume_state_path: str | Path = DEFAULT_RESUME_STATE_PATH,
     category: str | None = None,
     limit_files: int | None = None,
     limit_segments: int | None = None,
     limit_segments_per_file: int | None = None,
     dry_run: bool = False,
     show_progress: bool = True,
+    resume: bool = False,
+    reset_resume: bool = False,
 ) -> dict[str, Any]:
-    """Run the v2 pipeline; injectable paths are reserved for internal tests only."""
+    """Run the v2 pipeline; injectable paths are reserved for internal tests only.
+
+    When ``resume`` is True, sources whose ``source_path`` appears in
+    ``resume_state_path`` with both ``bilingual.json`` and ``memory.json`` already
+    on disk are skipped — the LLM calls are not re-issued. Set ``reset_resume`` to
+    True to discard the previous resume state before starting the run.
+    """
     paths = {
         "input_dir": Path(input_dir),
         "translated_dir": Path(translated_dir),
@@ -76,8 +87,26 @@ def run_translation_memory_sample(
         "context": Path(context_path),
         "classification_issues": Path(classification_issues_path),
         "validation": Path(validation_path),
+        "resume_state": Path(resume_state_path),
     }
     pipeline_root = _pipeline_repo_root(paths["input_dir"])
+
+    # Best-effort cleanup of stale temp files from prior crashed runs. The new short
+    # temp prefix avoids the long-filename OSError; this sweep catches leftovers
+    # from the previous (long-prefix) implementation.
+    for sweep_dir in (paths["translated_dir"], paths["memory_dir"], paths["index_dir"]):
+        try:
+            cleanup_stale_temp_files(sweep_dir)
+        except OSError:
+            continue
+
+    if reset_resume and paths["resume_state"].exists():
+        paths["resume_state"].unlink(missing_ok=True)
+
+    resume_state = load_resume_state(paths["resume_state"]) if resume else load_resume_state(paths["resume_state"])
+    completed_sources: set[str] = set(resume_state.completed) if resume else set()
+    failed_sources: set[str] = set(resume_state.failed)
+
     events: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     write_json(paths["status"], {"schema_version": 2, "status": "running", "generated_at": now_taipei_iso()})
@@ -92,7 +121,16 @@ def run_translation_memory_sample(
         write_json(paths["manifest"], manifest)
         context_pack = build_wiki_context_pack()
         write_json(paths["context"], context_pack)
-        events.append({"event": "run_started", "generated_at": now_taipei_iso(), "dry_run": dry_run})
+        events.append(
+            {
+                "event": "run_started",
+                "generated_at": now_taipei_iso(),
+                "dry_run": dry_run,
+                "resume": resume,
+                "resumed_completed_count": len(completed_sources) if resume else 0,
+                "resume_state_path": _repo_relative_path(paths["resume_state"], pipeline_root),
+            }
+        )
 
         translation_client = None if dry_run else create_client_from_env()
         memory_client = None if dry_run else create_memory_client_from_env()
@@ -106,7 +144,65 @@ def run_translation_memory_sample(
                 stem = file_item["source_stem"]
                 bilingual_path = _artifact_path(paths["translated_dir"], file_item, f"{stem}.bilingual.json")
                 memory_path = _artifact_path(paths["memory_dir"], file_item, f"{stem}.memory.json")
-                events.append({"event": "file_started", "generated_at": now_taipei_iso(), "source_path": file_item["source_path"]})
+                source_path = file_item["source_path"]
+
+                # Resume: when both artifacts already exist on disk and the source
+                # is in the resume state, skip the LLM calls entirely.
+                if (
+                    resume
+                    and source_path in completed_sources
+                    and bilingual_path.exists()
+                    and memory_path.exists()
+                ):
+                    try:
+                        bilingual = read_json(bilingual_path)
+                        memory_payload = read_json(memory_path)
+                    except (OSError, ValueError, json.JSONDecodeError) as exc:
+                        # Corrupt artifact on disk — fall through to full re-run.
+                        events.append(
+                            {
+                                "event": "resume_skip_failed",
+                                "generated_at": now_taipei_iso(),
+                                "source_path": source_path,
+                                "error_type": type(exc).__name__,
+                                "error": str(exc),
+                            }
+                        )
+                        bilingual = None
+                        memory_payload = None
+                    if bilingual is not None and memory_payload is not None:
+                        for _ in file_item.get("selected_segments", []):
+                            progress.update(1)
+                        progress.update(1)
+                        status_counts = _status_counts(bilingual.get("segments", []))
+                        memory_status = "ok" if not dry_run else "dry_run"
+                        stream_memory = build_stream_memory_artifact(
+                            bilingual,
+                            dry_run=dry_run,
+                            memory_payload=memory_payload,
+                        )
+                        index_artifacts = publish_stream_memory_with_v2_indexes(
+                            stream_memory,
+                            memory_path=memory_path,
+                            memory_dir=paths["memory_dir"],
+                            index_dir=paths["index_dir"],
+                            repo_root=pipeline_root,
+                        )
+                        output = {
+                            "source_path": source_path,
+                            "bilingual_path": str(bilingual_path),
+                            "memory_path": str(memory_path),
+                            "translation_status_counts": status_counts,
+                            "memory_status": memory_status,
+                            "stage_errors": [],
+                            "resumed": True,
+                            "counts": stream_memory["counts"],
+                        }
+                        outputs.append(output)
+                        events.append({"event": "file_completed", "generated_at": now_taipei_iso(), "resumed": True, **output})
+                        continue
+
+                events.append({"event": "file_started", "generated_at": now_taipei_iso(), "source_path": source_path})
                 reusable_bilingual = _read_reusable_bilingual(
                     bilingual_path,
                     file_item=file_item,
@@ -131,7 +227,7 @@ def run_translation_memory_sample(
                 status_counts = _status_counts(bilingual["segments"])
                 stage_errors: list[str] = []
                 memory_status = "dry_run" if dry_run else "skipped"
-                memory_payload: dict[str, Any] = _empty_memory_payload(bilingual)
+                memory_payload = _empty_memory_payload(bilingual)
                 if not dry_run and status_counts.get("ok", 0) > 0:
                     try:
                         memory_payload = organize_stream_memory(
@@ -167,6 +263,21 @@ def run_translation_memory_sample(
                         repo_root=pipeline_root,
                     )
                 progress.update(1)
+                file_succeeded = not stage_errors
+                if file_succeeded:
+                    completed_sources.add(source_path)
+                    failed_sources.discard(source_path)
+                else:
+                    failed_sources.add(source_path)
+                try:
+                    update_resume_state(
+                        paths["resume_state"],
+                        completed={source_path} if file_succeeded else set(),
+                        failed={source_path} if not file_succeeded else set(),
+                    )
+                except OSError:
+                    # Best-effort persistence — never abort the run for resume bookkeeping.
+                    pass
                 output = {
                     "source_path": file_item["source_path"],
                     "bilingual_path": str(bilingual_path),
@@ -230,8 +341,13 @@ def run_translation_memory_sample(
         raise
 
 
-def run_translation_memory_pipeline(**kwargs: Any) -> dict[str, Any]:
-    return run_translation_memory_sample(**kwargs)
+def run_translation_memory_pipeline(
+    *,
+    resume: bool = False,
+    reset_resume: bool = False,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    return run_translation_memory_sample(resume=resume, reset_resume=reset_resume, **kwargs)
 
 
 def probe_translation_memory() -> dict[str, Any]:
@@ -447,6 +563,16 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Only process the first N sorted files from data/cleaned; outputs still use fixed paths.",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Skip sources whose bilingual + memory artifacts already exist and are recorded in the resume state file.",
+    )
+    parser.add_argument(
+        "--reset-resume",
+        action="store_true",
+        help="Discard the previous resume state before starting the run.",
+    )
 
 
 def build_run_arg_parser() -> argparse.ArgumentParser:
@@ -463,14 +589,40 @@ def build_probe_arg_parser() -> argparse.ArgumentParser:
     return argparse.ArgumentParser(description="Probe OpenCode and the v2 memory response schema.")
 
 
-def build_root_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Rushia memory workflow CLI.")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    run = subparsers.add_parser("run", help="Run the fixed-path translation/memory pipeline.")
-    _add_run_arguments(run)
-    subparsers.add_parser("validate", help="Validate fixed artifacts.")
-    subparsers.add_parser("probe", help="Probe provider auth and the v2 response schema.")
-    return parser
+# Legacy CLI flags the package no longer accepts. We intercept them with a
+# friendly hint instead of letting argparse emit its default
+# "unrecognized arguments" message, which previously confused callers
+# (e.g. running `python -m rushia_memory run --input-dir data/cleaned`).
+_LEGACY_RUN_FLAGS = {
+    "--input-dir": "data/cleaned is the fixed input directory — drop the flag.",
+    "--run-id": "log paths are now fixed under logs/translation_memory/.",
+    "--category": "category is auto-discovered by walking data/cleaned/.",
+    "--report-path": "report path is fixed; use the validator instead.",
+    "--manifest-path": "manifest path is fixed at logs/translation_memory/input_manifest.json.",
+}
+
+# Flags whose value is a path-like token we should NOT auto-skip. We only want
+# to consume the next argv token for flags that take a value.
+_LEGACY_FLAGS_TAKING_VALUE = {"--input-dir", "--run-id", "--category", "--report-path", "--manifest-path"}
+
+
+def _strip_legacy_flags(argv: list[str]) -> tuple[list[str], list[str]]:
+    cleaned: list[str] = []
+    hits: list[str] = []
+    skip_next = False
+    for token in argv:
+        if skip_next:
+            skip_next = False
+            continue
+        if token in _LEGACY_RUN_FLAGS:
+            hits.append(f"  {token}: {_LEGACY_RUN_FLAGS[token]}")
+            # Consume the value if the flag takes one and the user didn't use
+            # the inline `--flag=value` form.
+            if token in _LEGACY_FLAGS_TAKING_VALUE:
+                skip_next = True
+            continue
+        cleaned.append(token)
+    return cleaned, hits
 
 
 def _execute_run(args: argparse.Namespace) -> int:
@@ -478,6 +630,8 @@ def _execute_run(args: argparse.Namespace) -> int:
         dry_run=bool(args.dry_run),
         limit_files=args.limit_files,
         show_progress=not bool(args.no_progress),
+        resume=bool(args.resume),
+        reset_resume=bool(args.reset_resume),
     )
     counts = report["counts"]
     print(f"完成：files={counts['processed_file_count']}/{counts['input_file_count']} source_items={counts['memory_source_item_count']} L0={counts['l0_count']} L1={counts['l1_count']} L2={counts['l2_count']} L3={counts['l3_count']} confirmed={counts['confirmed_memory_count']} retrieval={counts['retrieval_memory_count']} issues={counts['classification_issue_count']}")
@@ -521,8 +675,26 @@ def probe_main(argv: list[str] | None = None) -> int:
     return _execute_probe()
 
 
+def build_root_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Rushia memory workflow CLI.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    run = subparsers.add_parser("run", help="Run the fixed-path translation/memory pipeline.")
+    _add_run_arguments(run)
+    subparsers.add_parser("validate", help="Validate fixed artifacts.")
+    subparsers.add_parser("probe", help="Probe provider auth and the v2 memory response schema.")
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_root_arg_parser().parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    cleaned_argv, legacy_hits = _strip_legacy_flags(raw_argv)
+    if legacy_hits:
+        sys.stderr.write(
+            "rushia_memory: removed legacy flags are no longer supported:\n"
+            + "\n".join(legacy_hits)
+            + "\n"
+        )
+    args = build_root_arg_parser().parse_args(cleaned_argv)
     if args.command == "run":
         return _execute_run(args)
     if args.command == "validate":

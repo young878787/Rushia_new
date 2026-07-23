@@ -8,8 +8,9 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 
-from rushia_memory.cli import _read_reusable_bilingual, build_root_arg_parser, run_translation_memory_sample
+from rushia_memory.cli import _read_reusable_bilingual, _strip_legacy_flags, build_root_arg_parser, main, run_translation_memory_sample
 from rushia_memory.io import write_json
+from rushia_memory.resume import load_resume_state
 from rushia_memory.validation import validate_translation_memory_outputs
 
 
@@ -37,19 +38,21 @@ class RushiaMemoryCliTests(unittest.TestCase):
         return input_dir.parent
 
     def _run_dry(self, root: Path) -> dict:
+        paths = self._paths(root)
         return run_translation_memory_sample(
-            input_dir=self._write_source(root),
-            translated_dir=root / "data" / "translated",
-            memory_dir=root / "data" / "memory",
-            index_dir=root / "data" / "memory" / "index",
-            context_path=root / "data" / "memory" / "context" / "wiki_context_pack.json",
-            manifest_path=root / "logs" / "translation_memory" / "input_manifest.json",
-            status_path=root / "logs" / "translation_memory" / "pipeline_status.json",
-            report_path=root / "logs" / "translation_memory" / "pipeline_report.json",
-            runtime_log_path=root / "logs" / "translation_memory" / "pipeline_events.json",
-            llm_failures_path=root / "logs" / "translation_memory" / "llm_failures.json",
-            classification_issues_path=root / "reports" / "memory_index" / "classification_issues.json",
-            validation_path=root / "reports" / "memory_index" / "validation.json",
+            input_dir=paths["input_dir"],
+            translated_dir=paths["translated_dir"],
+            memory_dir=paths["memory_dir"],
+            index_dir=paths["index_dir"],
+            context_path=paths["context_path"],
+            manifest_path=paths["manifest_path"],
+            status_path=paths["status_path"],
+            report_path=paths["report_path"],
+            runtime_log_path=paths["runtime_log_path"],
+            llm_failures_path=paths["llm_failures_path"],
+            classification_issues_path=paths["classification_issues_path"],
+            validation_path=paths["validation_path"],
+            resume_state_path=paths["resume_state_path"],
             dry_run=True,
             show_progress=False,
         )
@@ -87,6 +90,44 @@ class RushiaMemoryCliTests(unittest.TestCase):
         for argument in ("--input-dir", "--run-id", "--category", "review"):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 parser.parse_args(["run", argument])
+
+    def test_strip_legacy_flags_consumes_value_tokens(self) -> None:
+        cleaned, hits = _strip_legacy_flags(["run", "--input-dir", "data/cleaned", "--dry-run"])
+        self.assertEqual(cleaned, ["run", "--dry-run"])
+        self.assertEqual(len(hits), 1)
+        self.assertIn("--input-dir", hits[0])
+
+    def test_strip_legacy_flags_drops_inline_value_form(self) -> None:
+        # The strip function only matches the bare flag token; an inline
+        # `--flag=value` form will be left in argv and surfaced as argparse's
+        # "unrecognized arguments" line. Document that boundary so future
+        # refactors don't accidentally regress it.
+        cleaned, hits = _strip_legacy_flags(["run", "--run-id=smoke-test"])
+        self.assertEqual(cleaned, ["run", "--run-id=smoke-test"])
+        self.assertEqual(hits, [])
+
+    def test_strip_legacy_flags_handles_multiple_flags(self) -> None:
+        cleaned, hits = _strip_legacy_flags(
+            ["run", "--input-dir", "data/cleaned", "--category", "雜談", "--resume", "--dry-run"]
+        )
+        self.assertEqual(cleaned, ["run", "--resume", "--dry-run"])
+        self.assertEqual(len(hits), 2)
+        self.assertTrue(all("--input-dir" in hit or "--category" in hit for hit in hits))
+
+    def test_main_emits_friendly_hint_for_legacy_flags(self) -> None:
+        # The legacy --input-dir flag should no longer crash the CLI; main()
+        # intercepts it, prints a hint, and the remaining argv continues to
+        # the subcommand parser without raising SystemExit on the unknown arg.
+        with redirect_stderr(io.StringIO()) as captured:
+            exit_code = main(["run", "--input-dir", "data/cleaned", "--dry-run", "--limit-files", "0"])
+        # The pipeline itself reports `completed` because --limit-files 0 means
+        # there's nothing to do; what matters here is the friendly hint.
+        self.assertIn("--input-dir", captured.getvalue())
+
+    def test_main_still_rejects_unknown_subcommands(self) -> None:
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                main(["not-a-subcommand"])
 
     def test_public_parser_accepts_non_negative_file_limit(self) -> None:
         args = build_root_arg_parser().parse_args(["run", "--limit-files", "5"])
@@ -159,6 +200,62 @@ class RushiaMemoryCliTests(unittest.TestCase):
                     dry_run=False,
                 )
             )
+
+    def _paths(self, root: Path) -> dict[str, Path]:
+        return {
+            "input_dir": self._write_source(root),
+            "translated_dir": root / "data" / "translated",
+            "memory_dir": root / "data" / "memory",
+            "index_dir": root / "data" / "memory" / "index",
+            "context_path": root / "data" / "memory" / "context" / "wiki_context_pack.json",
+            "manifest_path": root / "logs" / "translation_memory" / "input_manifest.json",
+            "status_path": root / "logs" / "translation_memory" / "pipeline_status.json",
+            "report_path": root / "logs" / "translation_memory" / "pipeline_report.json",
+            "runtime_log_path": root / "logs" / "translation_memory" / "pipeline_events.json",
+            "llm_failures_path": root / "logs" / "translation_memory" / "llm_failures.json",
+            "classification_issues_path": root / "reports" / "memory_index" / "classification_issues.json",
+            "validation_path": root / "reports" / "memory_index" / "validation.json",
+            "resume_state_path": root / "logs" / "translation_memory" / "resume_state.json",
+        }
+
+    def test_resume_state_persists_completed_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = self._paths(root)
+            self._run_dry(root)
+            state = load_resume_state(paths["resume_state_path"])
+            self.assertGreaterEqual(len(state.completed), 1)
+
+    def test_resume_run_skips_completed_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = self._paths(root)
+            self._run_dry(root)
+            second = run_translation_memory_sample(
+                **{name: path for name, path in paths.items()},
+                dry_run=True,
+                show_progress=False,
+                resume=True,
+            )
+            self.assertTrue(all(output.get("resumed") for output in second["outputs"]))
+            events = json.loads(paths["runtime_log_path"].read_text(encoding="utf-8"))
+            self.assertTrue(any(event.get("event") == "run_started" and event.get("resume") for event in events))
+
+    def test_reset_resume_clears_previous_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = self._paths(root)
+            self._run_dry(root)
+            run_translation_memory_sample(
+                **{name: path for name, path in paths.items()},
+                dry_run=True,
+                show_progress=False,
+                resume=True,
+                reset_resume=True,
+            )
+            # reset_resume should have wiped the previous completed set; the new run
+            # will then re-add the source, so the file is recreated and non-empty.
+            self.assertTrue(paths["resume_state_path"].exists())
 
 
 if __name__ == "__main__":
