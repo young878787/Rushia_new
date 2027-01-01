@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import rushia_memory.indexing as indexing_module
+import rushia_memory.indexing.publish as indexing_module
 from rushia_memory.indexing import (
     V2_INDEX_FILENAMES,
     build_global_index_artifacts,
@@ -12,7 +12,7 @@ from rushia_memory.indexing import (
     refresh_memory_index_v2,
     write_memory_index_v2_artifacts,
 )
-from rushia_memory.validation import _validate_index_artifacts
+from rushia_memory.validation.index_views import _validate_index_artifacts
 
 from .indexing_fixtures import IndexingFixtures
 
@@ -40,7 +40,7 @@ class RushiaMemoryIndexingTests(IndexingFixtures, unittest.TestCase):
                 "counts": {"eligible_segment_count": 0, "selected_segment_count": 0, "unprocessed_segment_count": 0, "item_count": 0, "l0_count": 0, "l1_count": 0, "l2_count": 0, "l3_count": 0, "confirmed_memory_count": 0},
                 "items": [],
             }
-            with patch("rushia_memory.indexing.write_memory_index_v2_artifacts", side_effect=OSError("index publish failed")):
+            with patch("rushia_memory.indexing.publish.write_memory_index_v2_artifacts", side_effect=OSError("index publish failed")):
                 with self.assertRaisesRegex(OSError, "index publish failed"):
                     publish_stream_memory_with_v2_indexes(
                         staged,
@@ -73,7 +73,7 @@ class RushiaMemoryIndexingTests(IndexingFixtures, unittest.TestCase):
                     raise OSError("simulated write failure")
                 original(path, data)
 
-            with patch("rushia_memory.indexing._atomic_write_json", side_effect=fail_source):
+            with patch("rushia_memory.indexing.publish._atomic_write_json", side_effect=fail_source):
                 with self.assertRaisesRegex(OSError, "simulated write failure"):
                     write_memory_index_v2_artifacts(artifacts, index_dir=index_dir)
             for key, filename in V2_INDEX_FILENAMES.items():
