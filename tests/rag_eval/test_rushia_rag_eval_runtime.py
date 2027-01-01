@@ -17,9 +17,9 @@ from rushia_rag_eval.benchmark_cli import (
     command_score,
     load_frozen_cases,
 )
-from rushia_rag_eval.crosswalk import build_crosswalk
+from rushia_rag_eval.lightrag.crosswalk import build_crosswalk
 from rushia_rag_eval.execution_log import ExecutionLogSink
-from rushia_rag_eval.lightrag_client import (
+from rushia_rag_eval.lightrag.lightrag_client import (
     EndpointNotAllowedError,
     LightRAGClient,
     LightRAGHTTPError,

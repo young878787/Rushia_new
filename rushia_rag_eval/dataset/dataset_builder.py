@@ -410,7 +410,7 @@ def _schema_errors(pair: dict[str, Any], *, prefix: str) -> list[str]:
     """接上 foundation validator，但讓 CLI 對 validator 版本保持明確且可讀的錯誤。"""
 
     try:
-        from . import schemas
+        from .. import schemas
     except ImportError:
         return [f"{prefix}: schemas module unavailable"]
     validator = getattr(schemas, "validate_question_pair", None)

@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .path_config import (
+from ..path_config import (
     PathSafetyError,
     assert_safe_write_path,
     assert_safe_write_root,

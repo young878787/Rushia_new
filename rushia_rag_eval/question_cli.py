@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 from typing import Any, Callable, Mapping
 
-from .dataset_builder import (
+from .dataset.dataset_builder import (
     QUESTION_TRACKS,
     apply_review_decisions,
     build_generation_manifest,
@@ -27,16 +27,16 @@ from .dataset_builder import (
     write_jsonl,
 )
 from .execution_log import ExecutionLogSink
-from .opencode_client import create_question_client_from_env
+from .dataset.opencode_client import create_question_client_from_env
 from .path_config import DEFAULT_DATASET_ROOT, DEFAULT_WORKSPACE_ROOT, EvaluationPaths
 from .progress import TerminalProgressBar
-from .source_sampler import create_source_snapshot, write_source_snapshot
-from .translation_builder import (
+from .dataset.source_sampler import create_source_snapshot, write_source_snapshot
+from .dataset.translation_builder import (
     apply_translation_drafts,
     generate_question_candidate,
     generate_translation_draft,
 )
-from .workspace_manager import GenerationWorkspaceManager, WorkspaceError
+from .dataset.workspace_manager import GenerationWorkspaceManager, WorkspaceError
 
 
 CURRENT_MANIFEST_FILENAME = "generation_manifest.json"

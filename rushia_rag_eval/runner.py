@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .lightrag_client import (
+from .lightrag.lightrag_client import (
     ClientResponse,
     LightRAGClient,
     error_to_dict,

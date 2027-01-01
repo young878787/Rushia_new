@@ -16,8 +16,8 @@ from rushia_rag_eval.schemas import (
     validate_question_pair,
     validate_review_decision,
 )
-from rushia_rag_eval.source_sampler import create_source_snapshot
-from rushia_rag_eval.workspace_manager import (
+from rushia_rag_eval.dataset.source_sampler import create_source_snapshot
+from rushia_rag_eval.dataset.workspace_manager import (
     WorkspaceError,
     archive_current,
     create_staging,
@@ -98,7 +98,7 @@ class SourceSamplerTests(unittest.TestCase):
         second["input_dir"] = "D:/different-machine/data_cleaned"
         second["files"][0]["source_path"] = "D:/different-machine/data_cleaned/雜談/one.json"
 
-        with mock.patch("rushia_rag_eval.source_sampler.build_input_manifest", return_value=first) as build:
+        with mock.patch("rushia_rag_eval.dataset.source_sampler.build_input_manifest", return_value=first) as build:
             snapshot = create_source_snapshot(
                 "C:/machine-a/data_cleaned", "雜談", limit_files=10,
                 limit_segments_per_file=10, limit_segments=100,
@@ -111,7 +111,7 @@ class SourceSamplerTests(unittest.TestCase):
             "limit_segments": 100,
         })
 
-        with mock.patch("rushia_rag_eval.source_sampler.build_input_manifest", return_value=second):
+        with mock.patch("rushia_rag_eval.dataset.source_sampler.build_input_manifest", return_value=second):
             same = create_source_snapshot(
                 "D:/different-machine/data_cleaned", "雜談", limit_files=10,
                 limit_segments_per_file=10, limit_segments=100,
@@ -128,7 +128,7 @@ class SourceSamplerTests(unittest.TestCase):
                 "limit_segments": 100,
             }
             limits.update(kwargs)
-            with mock.patch("rushia_rag_eval.source_sampler.build_input_manifest", return_value=manifest):
+            with mock.patch("rushia_rag_eval.dataset.source_sampler.build_input_manifest", return_value=manifest):
                 return create_source_snapshot(
                     "data_cleaned", "雜談", **limits,
                 )["source_semantic_hash"]

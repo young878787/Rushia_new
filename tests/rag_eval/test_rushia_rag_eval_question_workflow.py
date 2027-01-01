@@ -8,12 +8,12 @@ import tempfile
 import unittest
 
 from rushia_rag_eval.benchmark_cli import load_frozen_cases
-from rushia_rag_eval.dataset_builder import (
+from rushia_rag_eval.dataset.dataset_builder import (
     build_review_decision_template,
     validate_draft_pairs,
     validate_evidence_provenance,
 )
-from rushia_rag_eval.opencode_client import OpenCodeQuestionResponseError, parse_single_json_object
+from rushia_rag_eval.dataset.opencode_client import OpenCodeQuestionResponseError, parse_single_json_object
 from rushia_rag_eval.question_cli import (
     _balanced_source_pairs,
     _evidence_candidates,
@@ -21,7 +21,7 @@ from rushia_rag_eval.question_cli import (
     main as question_main,
 )
 from rushia_rag_eval.progress import TerminalProgressBar
-from rushia_rag_eval.translation_builder import (
+from rushia_rag_eval.dataset.translation_builder import (
     apply_translation_drafts,
     generate_question_candidate,
     generate_translation_draft,

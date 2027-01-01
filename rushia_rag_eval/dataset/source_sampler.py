@@ -16,7 +16,7 @@ from typing import Any, Mapping
 
 from rushia_memory.manifest import build_input_manifest
 
-from .path_config import PathSafetyError, assert_safe_write_path
+from ..path_config import PathSafetyError, assert_safe_write_path
 
 
 SOURCE_SNAPSHOT_SCHEMA_VERSION = "rushia_rag_eval.source_snapshot.v1"

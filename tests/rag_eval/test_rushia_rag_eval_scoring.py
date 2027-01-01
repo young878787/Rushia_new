@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rushia_rag_eval.normalization import JSONAnswerParseError, parse_unique_json_object
 from rushia_rag_eval.progress import emit_progress
-from rushia_rag_eval.reporting import load_and_rescore, read_jsonl, write_run_reports
+from rushia_rag_eval.scoring.reporting import load_and_rescore, read_jsonl, write_run_reports
 from rushia_rag_eval.scoring import GoldValidationError, rescore_jsonl, score_raw_record, score_records
 
 

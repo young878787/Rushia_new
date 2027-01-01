@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .scoring import score_records
+from . import score_records
 
 
 def write_lossless_json(path: str | Path, value: Any) -> Path:
