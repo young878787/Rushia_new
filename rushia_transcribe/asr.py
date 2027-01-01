@@ -5,12 +5,11 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any
 
 import aiohttp
 import requests
 
-from .audio import build_audio_content, build_asr_request_payload
+from .segmentation.audio import build_audio_content, build_asr_request_payload
 from .config import ASR_SYSTEM_PROMPT, VLLM_RETRY_WAITS
 
 ASR_PROMPT_LEAK_MARKERS = (

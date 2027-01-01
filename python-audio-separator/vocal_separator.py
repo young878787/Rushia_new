@@ -26,7 +26,6 @@ import json
 import logging
 import shutil
 import threading
-import subprocess
 import sys
 import time
 import traceback
@@ -37,44 +36,27 @@ from queue import Empty, Full, Queue
 
 from tqdm import tqdm
 
-# ---------------------------------------------------------------------------
-# 常數 / 路徑
-# ---------------------------------------------------------------------------
-# 取得專案根目錄（vocal_separator.py 的上層目錄）
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-AUDIO_INPUT_DIR = PROJECT_ROOT / "audio" / "雜談"
-WAV_OUTPUT_DIR = PROJECT_ROOT / "data" / "audio" / "wav" / "雜談"
-TEMP_DIR = WAV_OUTPUT_DIR / "temp"
-LOG_DIR = PROJECT_ROOT / "python-audio-separator" / "logs"
-DEFAULT_BENCHMARK_FILE = (
-    PROJECT_ROOT / "audio" / "遊戲" / "【スーパーマリオブラザーズ】１０回死んだら終了【潤羽るしあ⧸ホロライブ】 (2).webm"
+from ffmpeg_convert import convert_to_pcm16_wav, get_audio_duration_seconds
+from vocal_benchmark import run_benchmark_file
+from vocal_config import (
+    AUDIO_INPUT_DIR,
+    CONVERT_QUEUE_MAXSIZE,
+    DEFAULT_BENCHMARK_FILE,
+    DEFAULT_CHUNK_DURATION,
+    DEFAULT_MDXC_BATCH_SIZE,
+    DEFAULT_MDXC_OVERLAP,
+    DEFAULT_MDXC_PITCH_SHIFT,
+    DEFAULT_MDXC_SEGMENT_SIZE,
+    DEFAULT_NORMALIZATION,
+    LOG_DIR,
+    MAX_RETRIES,
+    MIN_DURATION_SECONDS,
+    MODEL_FILENAME,
+    SKIP_SUBDIRS,
+    SUPPORTED_EXTENSIONS,
+    WAV_OUTPUT_DIR,
 )
-
-# 支援的音檔副檔名
-SUPPORTED_EXTENSIONS = {".m4a", ".webm", ".wav", ".mp3", ".flac", ".ogg", ".aac", ".wma"}
-
-# 最小音檔長度門檻（秒）：低於此值的檔案會被跳過
-MIN_DURATION_SECONDS = 120  # 2 分鐘
-
-# audio-separator 設定
-MODEL_FILENAME = "model_bs_roformer_ep_368_sdr_12.9628.ckpt"
-DEFAULT_CHUNK_DURATION = 600  # 10 分鐘
-DEFAULT_MDXC_SEGMENT_SIZE = 512
-DEFAULT_MDXC_OVERLAP = 8
-DEFAULT_MDXC_BATCH_SIZE = 4  # RTX 5060 Ti 16G：比 4090 設定保守，先保留 VRAM 餘裕
-DEFAULT_MDXC_PITCH_SHIFT = 0
-DEFAULT_NORMALIZATION = 0.9
-
-# 重試設定
-MAX_RETRIES = 3  # 最大重試次數
-RETRY_BASE_WAIT = 5  # 重試基礎等待秒數（指數退避：5, 10, 20...）
-
-# 要跳過的子目錄名稱
-SKIP_SUBDIRS = {"only vioce", "only voice"}
-
-# 轉檔可稍微超前分離，但避免暫存 WAV 無限制累積佔滿磁碟。
-CONVERT_QUEUE_MAXSIZE = 2
+from vocal_model import _format_elapsed, cleanup_input_file, create_separator, separate_vocal_file
 
 
 @dataclass
@@ -146,34 +128,6 @@ def scan_audio_files(input_dir: Path, logger: logging.Logger) -> list[Path]:
     return audio_files
 
 
-def get_audio_duration_seconds(file_path: Path) -> float | None:
-    """
-    使用 ffprobe 取得音檔長度（秒）。只讀取檔案 metadata，不載入整個檔案。
-    失敗時回傳 None。
-    """
-    try:
-        result = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "quiet",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "csv=p=0",
-                str(file_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return float(result.stdout.strip())
-        return None
-    except (subprocess.TimeoutExpired, ValueError, FileNotFoundError):
-        return None
-
-
 def filter_by_duration(
     audio_files: list[Path],
     min_duration: float,
@@ -239,372 +193,6 @@ def filter_already_processed(
 
     logger.info(f"📝 需處理 {len(to_process)} 個檔案（已跳過已完成的）")
     return to_process
-
-
-# ---------------------------------------------------------------------------
-# Stage 1：格式轉換（→ PCM_16 WAV）
-# ---------------------------------------------------------------------------
-def convert_to_pcm16_wav(
-    input_path: Path,
-    output_dir: Path,
-    logger: logging.Logger,
-    max_retries: int = MAX_RETRIES,
-) -> Path | None:
-    """
-    將任意格式音檔轉換為 PCM_16 WAV，帶指數退避重試。
-    輸出檔名 = 原始檔名主幹 + .wav。
-    回傳輸出路徑，所有重試都失敗時回傳 None。
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / f"{input_path.stem}.wav"
-
-    for attempt in range(max_retries + 1):
-        try:
-            if attempt > 0:
-                wait = RETRY_BASE_WAIT * (2 ** (attempt - 1))
-                logger.warning(f"⏳ 轉換重試 {attempt}/{max_retries}，等待 {wait}s：{input_path.name}")
-                time.sleep(wait)
-
-            logger.debug(f"🔄 轉換中：{input_path.name}")
-            start_time = time.time()
-
-            result = subprocess.run(
-                [
-                    "ffmpeg",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-y",
-                    "-i",
-                    str(input_path),
-                    "-vn",
-                    "-acodec",
-                    "pcm_s16le",
-                    str(output_path),
-                ],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                stderr = result.stderr.strip() or f"ffmpeg exit code {result.returncode}"
-                raise RuntimeError(stderr)
-
-            elapsed = time.time() - start_time
-            file_size_mb = output_path.stat().st_size / (1024 * 1024)
-            logger.info(f"✅ 轉換完成：{input_path.name} → {file_size_mb:.1f} MB（{elapsed:.1f}s）")
-            return output_path
-
-        except Exception as e:
-            logger.error(f"❌ 轉換失敗（第 {attempt + 1}/{max_retries + 1} 次）：{input_path.name} — {e}")
-            logger.debug(f"   Traceback:\n{traceback.format_exc()}")
-
-            if attempt == max_retries:
-                logger.error(f"🚫 轉換最終失敗（已重試 {max_retries} 次）：{input_path.name}")
-                # 清理可能的損壞輸出檔
-                if output_path.exists():
-                    output_path.unlink(missing_ok=True)
-                return None
-
-    return None
-
-
-# ---------------------------------------------------------------------------
-# Stage 2：人聲分離（audio-separator）
-# ---------------------------------------------------------------------------
-def _format_elapsed(seconds: float) -> str:
-    """格式化耗時為人類可讀字串。"""
-    if seconds < 60:
-        return f"{seconds:.1f}s"
-    minutes = int(seconds // 60)
-    secs = seconds % 60
-    return f"{minutes}m{secs:.0f}s"
-
-
-def create_separator(
-    output_dir: Path,
-    chunk_duration: int,
-    mdxc_params: dict,
-    use_autocast: bool,
-    normalization: float,
-    logger: logging.Logger,
-):
-    """初始化並載入 audio-separator 模型。"""
-    # 延遲 import，避免在 --dry-run 模式下需要安裝 audio-separator
-    from audio_separator.separator import Separator
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    logger.info("🤖 初始化 audio-separator...")
-    logger.info(f"   模型：{MODEL_FILENAME}")
-    logger.info(f"   chunk_duration：{chunk_duration} 秒")
-    logger.info(
-        "   MDXC："
-        f"batch_size={mdxc_params['batch_size']}, "
-        f"segment_size={mdxc_params['segment_size']}, "
-        f"overlap={mdxc_params['overlap']}, "
-        f"override_segment={'on' if mdxc_params['override_model_segment_size'] else 'off'}, "
-        f"pitch_shift={mdxc_params['pitch_shift']}"
-    )
-    logger.info(f"   autocast：{'on' if use_autocast else 'off'}")
-    logger.info(f"   normalization：{normalization}")
-    logger.info(f"   輸出目錄：{output_dir}")
-
-    separator = Separator(
-        output_dir=str(output_dir),
-        output_format="WAV",
-        output_single_stem="Vocals",
-        chunk_duration=chunk_duration,
-        mdxc_params=mdxc_params,
-        use_autocast=use_autocast,
-        normalization_threshold=normalization,
-    )
-
-    logger.info("📥 載入模型（首次使用會自動下載）...")
-    separator.load_model(model_filename=MODEL_FILENAME)
-    logger.info("✅ 模型載入完成")
-    return separator
-
-
-def cleanup_input_file(
-    wav_path: Path,
-    cleanup_input_files: bool,
-    logger: logging.Logger,
-) -> None:
-    """視設定刪除單檔暫存 WAV。"""
-    if not cleanup_input_files or not wav_path.exists():
-        return
-    try:
-        wav_path.unlink()
-        logger.debug(f"🧹 已刪除暫存輸入檔：{wav_path}")
-    except OSError as e:
-        logger.warning(f"⚠️  暫存輸入檔刪除失敗：{wav_path} — {e}")
-
-
-def separate_vocal_file(
-    separator,
-    wav_path: Path,
-    output_dir: Path,
-    file_idx: int,
-    total: int,
-    force: bool,
-    logger: logging.Logger,
-    max_retries: int = MAX_RETRIES,
-) -> bool:
-    """分離單一 WAV 檔，成功回傳 True，最終失敗回傳 False。"""
-    file_size_mb = wav_path.stat().st_size / (1024 * 1024)
-
-    expected_output = output_dir / f"{wav_path.stem}_(Vocals).wav"
-    if expected_output.exists() and not force:
-        logger.info(f"⏭️  [{file_idx}/{total}] 已有輸出，跳過：{wav_path.stem}")
-        return True
-
-    for attempt in range(max_retries + 1):
-        try:
-            if attempt > 0:
-                wait = RETRY_BASE_WAIT * (2 ** (attempt - 1))
-                logger.warning(
-                    f"⏳ [{file_idx}/{total}] 分離重試 {attempt}/{max_retries}，等待 {wait}s：{wav_path.name}"
-                )
-                time.sleep(wait)
-
-            logger.info(f"🎵 [{file_idx}/{total}] 分離中：{wav_path.name}（{file_size_mb:.0f} MB）")
-            start_time = time.time()
-
-            output_files = separator.separate(str(wav_path))
-
-            elapsed = time.time() - start_time
-            logger.info(f"✅ [{file_idx}/{total}] 分離完成：{wav_path.stem}（耗時 {_format_elapsed(elapsed)}）")
-            logger.debug(f"   輸出檔案：{output_files}")
-            return True
-
-        except Exception as e:
-            logger.error(
-                f"❌ [{file_idx}/{total}] 分離失敗（第 {attempt + 1}/{max_retries + 1} 次）：{wav_path.name} — {e}"
-            )
-            logger.debug(f"   Traceback:\n{traceback.format_exc()}")
-
-    logger.error(f"🚫 [{file_idx}/{total}] 分離最終失敗（已重試 {max_retries} 次）：{wav_path.name}")
-    return False
-
-
-def separate_vocals(
-    wav_files: list[Path],
-    output_dir: Path,
-    chunk_duration: int,
-    mdxc_params: dict,
-    use_autocast: bool,
-    normalization: float,
-    force: bool,
-    logger: logging.Logger,
-    max_retries: int = MAX_RETRIES,
-    cleanup_input_files: bool = False,
-) -> tuple[list[str], list[str]]:
-    """
-    使用 audio-separator 進行人聲分離，帶指數退避重試。
-    cleanup_input_files=True 時，會在單檔處理完成後刪除傳入的暫存輸入檔。
-    回傳 (成功檔案列表, 失敗檔案列表)。
-    """
-    succeeded = []
-    failed = []
-    total = len(wav_files)
-
-    logger.info(f"   最大重試次數：{max_retries}")
-    separator = create_separator(output_dir, chunk_duration, mdxc_params, use_autocast, normalization, logger)
-
-    pipeline_start = time.time()
-
-    pbar = tqdm(wav_files, desc="人聲分離", unit="file", ncols=100)
-    for file_idx, wav_path in enumerate(pbar, 1):
-        file_size_mb = wav_path.stat().st_size / (1024 * 1024)
-        pbar.set_postfix_str(
-            f"{file_idx}/{total} | {wav_path.stem[:30]}... | {file_size_mb:.0f}MB",
-            refresh=True,
-        )
-
-        try:
-            if separate_vocal_file(
-                separator,
-                wav_path,
-                output_dir,
-                file_idx,
-                total,
-                force,
-                logger,
-                max_retries,
-            ):
-                succeeded.append(wav_path.stem)
-            else:
-                failed.append(wav_path.stem)
-        finally:
-            cleanup_input_file(wav_path, cleanup_input_files, logger)
-
-    pbar.close()
-
-    total_elapsed = time.time() - pipeline_start
-    logger.info(
-        f"🏁 分離階段完成：成功 {len(succeeded)}，失敗 {len(failed)}（總耗時 {_format_elapsed(total_elapsed)}）"
-    )
-
-    return succeeded, failed
-
-
-def write_benchmark_log(result: dict, logger: logging.Logger) -> Path:
-    """寫入單檔 benchmark JSON，方便比較不同 MDXC 參數。"""
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    benchmark_path = LOG_DIR / f"benchmark_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-    benchmark_path.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    logger.info(f"📋 Benchmark 紀錄已寫入：{benchmark_path}")
-    return benchmark_path
-
-
-def run_benchmark_file(
-    input_file: Path,
-    output_dir: Path,
-    chunk_duration: int,
-    mdxc_params: dict,
-    use_autocast: bool,
-    normalization: float,
-    keep_temp: bool,
-    logger: logging.Logger,
-) -> dict:
-    """針對單一音檔測 ffmpeg 轉檔與人聲分離耗時。"""
-    if not input_file.exists():
-        raise FileNotFoundError(f"Benchmark 輸入檔不存在：{input_file}")
-    if input_file.suffix.lower() not in SUPPORTED_EXTENSIONS:
-        raise ValueError(f"不支援的 benchmark 音檔格式：{input_file.suffix}")
-
-    benchmark_output_dir = output_dir / "benchmark"
-    benchmark_temp_dir = benchmark_output_dir / "temp"
-    benchmark_output_dir.mkdir(parents=True, exist_ok=True)
-    benchmark_temp_dir.mkdir(parents=True, exist_ok=True)
-
-    result = {
-        "timestamp": datetime.now().isoformat(),
-        "status": "running",
-        "input_file": str(input_file),
-        "input_size_mb": round(input_file.stat().st_size / (1024 * 1024), 2),
-        "input_duration_seconds": get_audio_duration_seconds(input_file),
-        "model": MODEL_FILENAME,
-        "output_dir": str(benchmark_output_dir),
-        "temp_dir": str(benchmark_temp_dir),
-        "chunk_duration": chunk_duration,
-        "mdxc_params": mdxc_params,
-        "use_autocast": use_autocast,
-        "normalization": normalization,
-        "keep_temp": keep_temp,
-        "timings": {},
-        "output_files": [],
-        "error": None,
-    }
-
-    logger.info("")
-    logger.info("═" * 60)
-    logger.info("🧪 Benchmark：單檔 ffmpeg 轉檔與人聲分離測速")
-    logger.info("═" * 60)
-    logger.info(f"   輸入：{input_file}")
-    logger.info(f"   輸出：{benchmark_output_dir}")
-    logger.info(
-        "   MDXC："
-        f"batch_size={mdxc_params['batch_size']}, "
-        f"segment_size={mdxc_params['segment_size']}, "
-        f"overlap={mdxc_params['overlap']}, "
-        f"override_segment={'on' if mdxc_params['override_model_segment_size'] else 'off'}, "
-        f"pitch_shift={mdxc_params['pitch_shift']}"
-    )
-    logger.info(f"   autocast：{'on' if use_autocast else 'off'}")
-    logger.info(f"   normalization：{normalization}")
-
-    total_start = time.time()
-    wav_path: Path | None = None
-    try:
-        convert_start = time.time()
-        wav_path = convert_to_pcm16_wav(input_file, benchmark_temp_dir, logger)
-        convert_elapsed = time.time() - convert_start
-        result["timings"]["ffmpeg_convert_seconds"] = round(convert_elapsed, 3)
-
-        if wav_path is None:
-            result["status"] = "convert_failed"
-            logger.error("🚫 Benchmark 停止：ffmpeg 轉檔失敗")
-            return result
-
-        result["converted_wav"] = str(wav_path)
-        result["converted_wav_size_mb"] = round(wav_path.stat().st_size / (1024 * 1024), 2)
-
-        model_start = time.time()
-        separator = create_separator(
-            benchmark_output_dir,
-            chunk_duration,
-            mdxc_params,
-            use_autocast,
-            normalization,
-            logger,
-        )
-        result["timings"]["model_load_seconds"] = round(time.time() - model_start, 3)
-
-        separate_start = time.time()
-        logger.info("🎵 Benchmark 人聲分離中...")
-        output_files = separator.separate(str(wav_path))
-        separate_elapsed = time.time() - separate_start
-        result["timings"]["vocal_separation_seconds"] = round(separate_elapsed, 3)
-        result["output_files"] = output_files
-        result["status"] = "success"
-        logger.info(f"✅ Benchmark 人聲分離完成（耗時 {_format_elapsed(separate_elapsed)}）")
-        return result
-
-    except Exception as e:
-        result["status"] = "failed"
-        result["error"] = str(e)
-        logger.error(f"❌ Benchmark 失敗：{e}")
-        logger.debug(f"   Traceback:\n{traceback.format_exc()}")
-        return result
-    finally:
-        result["timings"]["total_seconds"] = round(time.time() - total_start, 3)
-        if wav_path is not None and not keep_temp:
-            cleanup_input_file(wav_path, True, logger)
-        write_benchmark_log(result, logger)
 
 
 def run_streaming_pipeline(

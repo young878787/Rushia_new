@@ -10,7 +10,7 @@ import aiohttp
 from tqdm import tqdm
 
 from .asr import transcribe_chunk_async
-from .output import (
+from .artifacts.output import (
     patch_chunk_log_record,
     rebuild_final_json_from_chunk_log,
     write_json_data,
@@ -203,13 +203,13 @@ async def retry_failed_chunks_async(
             "chunk_file": str(chunk_file),
         }
 
-        if not chunk_file.exists():
+        if not await asyncio.to_thread(chunk_file.exists):
             return {
                 **base_record,
                 "status": "skipped",
                 "reason": "preserved_chunk_file_not_found",
             }
-        if not chunk_log_path.exists():
+        if not await asyncio.to_thread(chunk_log_path.exists):
             return {
                 **base_record,
                 "status": "skipped",

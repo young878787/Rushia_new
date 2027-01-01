@@ -1,0 +1,27 @@
+id: no-sync-lock-across-await
+language: python
+severity: error
+message: 持有同步鎖時不得 await（全局規則，concurrency.md S7）
+note: |
+  為什麼：await 讓出控制權時鎖還沒放開，同一個事件迴圈上的其他協程再取這把鎖，整個迴圈就會死結。
+  正確做法：協程之間用 asyncio.Lock 搭配 async with；跨執行緒的鎖只包同步的短區段，await 移到 with 外面。
+files:
+  - "**/*.py"
+ignores:
+  - "**/tests/**"
+  - "**/test/**"
+rule:
+  kind: with_statement
+  all:
+    - not: { regex: ^async\s }
+    - has:
+        kind: with_clause
+        regex: (\b|_)([Rr]?[Ll]ock|LOCK)|[a-z]Lock
+    - has:
+        field: body
+        has:
+          kind: await
+          stopBy:
+            any:
+              - kind: function_definition
+              - kind: lambda

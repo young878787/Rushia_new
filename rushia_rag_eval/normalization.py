@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any
 import unicodedata
 

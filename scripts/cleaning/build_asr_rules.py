@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -85,7 +84,7 @@ def main() -> int:
             if t:
                 all_text += t + " "
 
-    print(f"## 詞彙表 ASR 誤辨規則 (auto_apply=true):\n")
+    print("## 詞彙表 ASR 誤辨規則 (auto_apply=true):\n")
     for r in rules:
         r["hit_count"] = all_text.count(r["wrong_ja"])
         r["example_before"] = f"...{r['wrong_ja']}..."

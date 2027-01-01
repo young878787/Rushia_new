@@ -24,6 +24,7 @@ from rushia_memory.schemas.constants import ENTITY_ALIAS_TO_ID, ENTITY_METADATA
 
 DEFAULT_BASE_URL = "http://127.0.0.1:9621"
 DEFAULT_OUTPUT = Path("reports/lightrag_import/memory_docs_payload.json")
+VALIDATE_TIMEOUT_SECONDS = 600
 RUSHIA_ENTITY_ID = "uruha_rushia"
 RUSHIA_CANONICAL_DISPLAY_NAME = str(ENTITY_METADATA[RUSHIA_ENTITY_ID]["display_name_zh"])
 RUSHIA_DISPLAY_ALIASES = tuple(
@@ -276,12 +277,16 @@ def print_json(payload: Any) -> None:
 def run_validate(skip_validate: bool) -> None:
     if skip_validate:
         return
-    result = subprocess.run(
-        [sys.executable, "-m", "rushia_memory", "validate"],
-        check=False,
-        text=True,
-        capture_output=True,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "rushia_memory", "validate"],
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=VALIDATE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"rushia_memory validate did not finish within {VALIDATE_TIMEOUT_SECONDS}s") from exc
     if result.stdout.strip():
         print(result.stdout.strip())
     if result.returncode != 0:
@@ -424,6 +429,8 @@ def wait_until_idle(args: argparse.Namespace) -> None:
             return
         if time.monotonic() >= deadline:
             raise TimeoutError(f"LightRAG pipeline did not become idle within {args.wait_timeout}s")
+        # LightRAG 是外部伺服器，只提供狀態端點可輪詢；總時限由上面的 deadline（--wait-timeout）控制。
+        # ast-grep-ignore: no-sleep-polling
         time.sleep(args.poll_interval)
 
 

@@ -1,0 +1,28 @@
+id: executor-needs-max-workers
+language: python
+severity: error
+message: 建立執行緒池／行程池必須明寫工作者上限（全局規則，concurrency.md S3）
+note: |
+  為什麼：預設值隨 CPU 核心數變動，不同機器的併發量不一致，重運算也會互搶 CPU。
+  正確做法：ThreadPoolExecutor(max_workers=N, thread_name_prefix="...")；ThreadPoolExecutor(N) 也算明寫。
+files:
+  - "**/*.py"
+ignores:
+  - "**/tests/**"
+  - "**/test/**"
+rule:
+  kind: call
+  all:
+    - has:
+        field: function
+        regex: ^((concurrent\.)?futures\.)?(ThreadPoolExecutor|ProcessPoolExecutor)$
+    - not:
+        has:
+          field: arguments
+          any:
+            - has:
+                kind: keyword_argument
+                has: { field: name, regex: ^max_workers$ }
+            - has:
+                nthChild: 1
+                not: { any: [ { kind: keyword_argument }, { kind: comment } ] }

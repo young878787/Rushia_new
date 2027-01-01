@@ -44,3 +44,20 @@ Thumbs.db
 .agent/
 rag_storage/
 lightrag.log
+
+# Large media / model binaries (any location, prevent accidental git add)
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.avi
+*.pt
+*.pth
+*.bin
+*.onnx
+*.ckpt

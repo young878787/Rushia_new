@@ -1,0 +1,8 @@
+id: no-sleep-polling
+valid:
+  - "async def f():\n    while True:\n        await tick()\n        await asyncio.sleep(60)\n"
+  - "for i in range(3):\n    time.sleep(i)\n"
+invalid:
+  - "async def f():\n    while not ready:\n        await asyncio.sleep(0.1)\n"
+  - "def f():\n    while True:\n        if done():\n            break\n        time.sleep(1)\n"
+  - "def f():\n    while True:\n        if done():\n            return 1\n        time.sleep(1)\n"

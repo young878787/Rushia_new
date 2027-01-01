@@ -1,0 +1,50 @@
+id: no-sleep-polling
+snapshots:
+  "async def f():\n    while not ready:\n        await asyncio.sleep(0.1)\n":
+    labels:
+    - source: asyncio.sleep(0.1)
+      style: primary
+      start: 50
+      end: 68
+    - source: |-
+        while not ready:
+                await asyncio.sleep(0.1)
+      style: secondary
+      start: 19
+      end: 68
+  "def f():\n    while True:\n        if done():\n            break\n        time.sleep(1)\n":
+    labels:
+    - source: time.sleep(1)
+      style: primary
+      start: 70
+      end: 83
+    - source: break
+      style: secondary
+      start: 56
+      end: 61
+    - source: |-
+        while True:
+                if done():
+                    break
+                time.sleep(1)
+      style: secondary
+      start: 13
+      end: 83
+  "def f():\n    while True:\n        if done():\n            return 1\n        time.sleep(1)\n":
+    labels:
+    - source: time.sleep(1)
+      style: primary
+      start: 73
+      end: 86
+    - source: return 1
+      style: secondary
+      start: 56
+      end: 64
+    - source: |-
+        while True:
+                if done():
+                    return 1
+                time.sleep(1)
+      style: secondary
+      start: 13
+      end: 86

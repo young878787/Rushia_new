@@ -1,5 +1,4 @@
 import json
-import sys
 from pathlib import Path
 
 ROOT = Path(r"d:\Rushia_new")

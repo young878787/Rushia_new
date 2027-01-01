@@ -5,8 +5,6 @@ import logging
 import time
 
 from google import genai
-from google.api_core import exceptions as google_exceptions
-import requests
 
 from ..config import PUNCTUATION_MODEL
 from .client import (
