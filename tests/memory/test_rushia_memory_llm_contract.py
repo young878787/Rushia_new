@@ -198,21 +198,22 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
             }
             for index in range(32)
         ]
-        response = lambda indexes: {
-            "stream_summary_zh_tw": "窗口摘要",
-            "items": [
-                {
-                    "summary_zh_tw": f"重點 {index}",
-                    "content_type": "persona_fact",
-                    "memory_level": "L2",
-                    "subject_role": "primary",
-                    "speech_mode": "direct_self_report",
-                    "temporal_scope": "this_stream",
-                    "evidence_segment_indexes": [index],
-                }
-                for index in indexes
-            ],
-        }
+        def response(indexes):
+            return {
+                "stream_summary_zh_tw": "窗口摘要",
+                "items": [
+                    {
+                        "summary_zh_tw": f"重點 {index}",
+                        "content_type": "persona_fact",
+                        "memory_level": "L2",
+                        "subject_role": "primary",
+                        "speech_mode": "direct_self_report",
+                        "temporal_scope": "this_stream",
+                        "evidence_segment_indexes": [index],
+                    }
+                    for index in indexes
+                ],
+            }
         client = _CapturingClient([response(range(15)), response(range(10, 25)), response(range(20, 32))])
         bilingual = {
             "source_path": "data/cleaned/sample.json",

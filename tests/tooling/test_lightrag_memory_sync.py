@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 
-MODULE_PATH = Path(__file__).resolve().parents[1] / "lightrag_memory_sync.py"
+MODULE_PATH = Path(__file__).resolve().parents[2] / "lightrag_memory_sync.py"
 SPEC = importlib.util.spec_from_file_location("lightrag_memory_sync", MODULE_PATH)
 assert SPEC and SPEC.loader
 sync = importlib.util.module_from_spec(SPEC)

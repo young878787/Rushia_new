@@ -253,6 +253,7 @@ class RushiaMemoryManifestTests(unittest.TestCase):
                 context_path=root / "data_memory" / "context" / "wiki_context_pack.json",
                 classification_issues_path=root / "reports" / "classification_issues.json",
                 validation_path=root / "reports" / "validation.json",
+                resume_state_path=root / "logs" / "resume_state.json",
                 category="雜談",
                 limit_files=1,
                 dry_run=True,

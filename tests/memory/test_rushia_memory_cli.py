@@ -4,9 +4,10 @@ import json
 import io
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from rushia_memory.cli import _read_reusable_bilingual, _strip_legacy_flags, build_root_arg_parser, main, run_translation_memory_sample
 from rushia_memory.io import write_json
@@ -118,10 +119,24 @@ class RushiaMemoryCliTests(unittest.TestCase):
         # The legacy --input-dir flag should no longer crash the CLI; main()
         # intercepts it, prints a hint, and the remaining argv continues to
         # the subcommand parser without raising SystemExit on the unknown arg.
-        with redirect_stderr(io.StringIO()) as captured:
+        # The pipeline is stubbed: running it here would write to the real
+        # data/, logs/ and reports/ defaults. Only the hint and dispatch matter.
+        counts = dict.fromkeys(
+            (
+                "processed_file_count", "input_file_count", "memory_source_item_count",
+                "l0_count", "l1_count", "l2_count", "l3_count",
+                "confirmed_memory_count", "retrieval_memory_count", "classification_issue_count",
+            ),
+            0,
+        )
+        with (
+            patch("rushia_memory.cli.run_translation_memory_pipeline", return_value={"status": "dry_run", "counts": counts}) as run,
+            redirect_stderr(io.StringIO()) as captured,
+            redirect_stdout(io.StringIO()),
+        ):
             exit_code = main(["run", "--input-dir", "data/cleaned", "--dry-run", "--limit-files", "0"])
-        # The pipeline itself reports `completed` because --limit-files 0 means
-        # there's nothing to do; what matters here is the friendly hint.
+        self.assertEqual(exit_code, 0)
+        run.assert_called_once()
         self.assertIn("--input-dir", captured.getvalue())
 
     def test_main_still_rejects_unknown_subcommands(self) -> None:
@@ -151,6 +166,7 @@ class RushiaMemoryCliTests(unittest.TestCase):
                 llm_failures_path=root / "logs" / "translation_memory" / "llm_failures.json",
                 classification_issues_path=root / "reports" / "memory_index" / "classification_issues.json",
                 validation_path=root / "reports" / "memory_index" / "validation.json",
+                resume_state_path=root / "logs" / "translation_memory" / "resume_state.json",
                 dry_run=True,
                 limit_files=0,
                 show_progress=False,
