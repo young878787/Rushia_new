@@ -1,7 +1,7 @@
 # Rushia Memory Post-Process
 
-`rushia_memory` is the post-process boundary for `docs/translation_memory_plan.md`.
-It reads cleaned Japanese transcript JSON from `data/cleaned/`, writes bilingual
+`rushia_memory` is the post-process boundary after transcript cleaning (design
+decisions: [`docs/decisions/`](../docs/decisions/README.md)). It reads cleaned Japanese transcript JSON from `data/cleaned/`, writes bilingual
 and memory artifacts, then materializes deterministic index/review artifacts.
 
 It does not modify `rushia_transcribe`, ASR, VAD, or punctuation behavior.
@@ -50,13 +50,13 @@ source evidence are rejected during normalization.
 Canonical package CLI:
 
 ```powershell
-python -m rushia_memory run --dry-run --limit-files 5 --limit-segments-per-file 3
+python -m rushia_memory run --dry-run --limit-files 5
 ```
 
 Repo-root convenience wrapper:
 
 ```powershell
-python translation_memory_pipeline.py --input-dir data/cleaned --category 雜談 --dry-run --limit-files 5 --limit-segments-per-file 3
+python translation_memory_pipeline.py --dry-run --limit-files 5
 ```
 
 > The package CLI uses fixed paths (`data/cleaned/` for input,
@@ -75,11 +75,6 @@ Live 5-file full workflow sample, requires `OPENCODE_GO_API_KEY`:
 ```powershell
 python -m rushia_memory run --limit-files 5
 ```
-
-Use `--limit-segments-per-file` for human-friendly sampling across several
-files. Use `--limit-segments` only for cheaper global segment-level probes.
-Omit both segment limits when the goal is to review complete per-file
-translation, stream summary, and memory tagging quality.
 
 ### Resuming an interrupted run
 
@@ -118,9 +113,7 @@ Validate generated artifacts:
 python -m rushia_memory validate
 ```
 
-By default, `validate` reads the latest run report from
-`logs/translation_memory/`. Use `--run-id <id>` or explicit `--report-path`
-when you want to validate a specific run.
+`validate` reads the latest report at `logs/translation_memory/pipeline_report.json`.
 
 Legacy compatibility wrappers remain available:
 
@@ -133,22 +126,20 @@ python scripts\validate_translation_memory_outputs.py
 Focused tests:
 
 ```powershell
-python -m unittest discover -s tests -p "test_rushia_memory*.py"
+python -m unittest discover -s tests/memory -t tests
 ```
 
 ## Generated Artifacts
 
-Generated files are ignored by Git:
+Generated files are ignored by Git (except the two reports under `reports/`):
 
-- `data/translated/雜談/*.bilingual.json`
-- `data/memory/雜談/*.stream_summary.json`
-- `data/memory/雜談/*.memory.json`
-- `data/memory/index/*.json`
-- `logs/translation_memory/<run_id>/translation_memory_sample_report.json`
-- `logs/translation_memory/<run_id>/input_manifest.json`
-- `logs/translation_memory/<run_id>/review_highlights.json`
-- `logs/translation_memory/<run_id>/review_highlights.md`
-- `logs/translation_memory/<run_id>/pipeline_log.jsonl`
+- `data/translated/<category>/*.bilingual.json`
+- `data/memory/<category>/*.memory.json`
+- `data/memory/index/{memory_index,source_index,index_manifest}.json`
+- `data/memory/context/wiki_context_pack.json`
+- `data/memory/work/`
+- `logs/translation_memory/{input_manifest,pipeline_events,pipeline_report,pipeline_status,llm_failures,resume_state}.json`
+- `reports/memory_index/{classification_issues,validation}.json`
 
 Dry-run artifacts use `translation_status="skipped"` and must not be treated as
 completed translation. Live provider failures are written as `translation_status="failed"`

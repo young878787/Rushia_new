@@ -2,7 +2,7 @@
 
 潤羽るしあ(hololive)的日文直播/雜談/歌枠音檔批次處理流水線,涵蓋**人聲分離 → ASR → 標點 → 翻譯 → 記憶整理 → RAG 評測**的完整鏈路。
 
-> 主要參考規範請見 [`AGENTS.md`](AGENTS.md)。
+> 開發規範見 [`AGENTS.md`](AGENTS.md)、架構見 [`ARCHITECTURE.md`](ARCHITECTURE.md)、決策紀錄見 [`docs/decisions/`](docs/decisions/README.md)。
 
 ---
 
@@ -24,8 +24,8 @@
 | `data/` | 處理後的資料(cleaned / memory / rag_eval / raw / translated) |
 | `rag_storage/` | 本地 LightRAG 的儲存目錄 |
 | `logs/` | 轉譯、重試、評測等執行日誌 |
-| `docs/` | 規劃與設計文件(rolling window / contextual translation) |
-| `tests/` | 單元測試(本倉庫另有規範,請勿在審查前跑 pytest) |
+| `docs/` | 守則(`guides/`)、流程圖(`flows/`)、決策紀錄(`decisions/`)、計畫(`plans/`) |
+| `tests/` | `unittest` 單元測試,依套件分資料夾(不用 pytest) |
 
 ---
 
@@ -189,7 +189,8 @@ python lightrag_memory_sync.py --help
 ### 5.5 RAG 評測(建置中、可能替換為其他記憶組件)
 
 ```powershell
-python -m rushia_rag_eval --help
+python -m rushia_rag_eval.question_cli --help    # 建立與凍結題庫
+python -m rushia_rag_eval.benchmark_cli --help   # 唯讀評測與評分
 ```
 
 ---
@@ -211,15 +212,26 @@ python -m rushia_rag_eval --help
 
 ---
 
-## 7. 開發守則摘要
+## 7. 開發與驗證
 
-完整規則見 [`AGENTS.md`](AGENTS.md)。幾條跟本 README 直接相關的:
+完整規則見 [`AGENTS.md`](AGENTS.md) 與 [`docs/guides/`](docs/guides/coding-style.md)。
 
-- **本倉庫禁止跑 pytest**;驗證以型別檢查、靜態檢查、針對性 build/compile、`python -c "import <module>"` smoke check 為主。
+```powershell
+# 單元測試(repo 根目錄;不用 pytest)
+.venv\Scripts\python.exe -m unittest discover -s tests
+
+# lint(與 CI 相同;版本鎖定)
+uvx ruff@0.17.5 check .
+uvx --from ast-grep-cli@0.51.2 ast-grep test
+uvx --from ast-grep-cli@0.51.2 ast-grep scan
+python scripts\check_file_lines.py
+python scripts\check_dir_files.py
+python scripts\check_lint_sync.py
+```
+
+- 行數與資料夾檔數檢查目前**尚未通過**,拆分方案見 [進行中的計畫](docs/plans/active/2027-01-01-split-oversized-modules.md)。
 - **不要重建 `.venv`**;直接 `& d:\Rushia_new\.venv\Scripts\Activate.ps1` 即可。
-- **改 public API、schema、權限、安全性、核心流程前**先擴大驗證。
-- **不要把金鑰寫進程式碼、log、文件或 commit**;`.env` 與 `.env.example` 是唯一可控的去處。
-- **回報保持簡短**:修改、影響範圍、實際驗證結果;未完成 / 未驗證要明說。
+- **不要把金鑰寫進程式碼、log、文件或 commit**。
 
 ---
 
