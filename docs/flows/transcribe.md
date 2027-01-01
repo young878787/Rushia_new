@@ -8,8 +8,8 @@
 
 ```mermaid
 flowchart TD
-    Vad["vad.vad_detect_segments"] --> Merge["chunking.merge_segments_to_chunks"]
-    Merge --> Export["chunking.export_chunks"]
+    Vad["segmentation.vad.vad_detect_segments"] --> Merge["segmentation.chunking.merge_segments_to_chunks"]
+    Merge --> Export["segmentation.chunking.export_chunks"]
     Export --> AsrQueue[("transcribe_queue<br/>maxsize=queue_limit")]
     AsrQueue --> Asr[["asr.transcribe_chunk_async（vLLM）"]]
     Asr --> HasText{"有有效文字？"}
@@ -19,11 +19,11 @@ flowchart TD
     Punct --> Punctuated{"標點成功？"}
     Punctuated -- "否，未達上限" --> Punct
     Punctuated -- "否，已達上限" --> Raw["⚠️ 改用 ASR 原文"]
-    Punctuated -- "是" --> Writer["output.append_chunk_log_output"]
+    Punctuated -- "是" --> Writer["artifacts.output.append_chunk_log_output"]
     Raw --> Writer
     Failed --> Writer
-    Writer --> Final["output.write_json_outputs"]
-    Final --> Verify["verification.verify_completeness"]
+    Writer --> Final["artifacts.output.write_json_outputs"]
+    Final --> Verify["artifacts.verification.verify_completeness"]
 ```
 
 失敗的 chunk 用 `--retry-run` 單獨重跑（`retry_failed.retry_failed_chunks_async`）。

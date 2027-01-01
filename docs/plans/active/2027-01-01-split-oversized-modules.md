@@ -1,6 +1,6 @@
 # 拆分超過行數與檔數上限的模組
 
-狀態：**進行中**：待使用者確認，尚未動任何模組。
+狀態：**進行中**：拆分已完成並通過驗收，只剩 `sample/` 的處理方式與 H1 待使用者確認。使用者 2027-01-01 確認：依本計畫拆分。
 
 ## 0. 問題
 
@@ -88,4 +88,28 @@
 
 ## 5. 實作結果
 
-尚未實作。
+分支 `refactor/split-oversized-modules`，一個套件一個 commit。
+
+| 項目 | 結果（2027-01-01） |
+|---|---|
+| V1 單元測試 | 通過：151 個，只有 `test_data_memory_audit` 1 error（改動前就有） |
+| V2 lint 全套 | **部分通過**：ruff、ast-grep、資料夾檔數、同步檔通過；行數只剩 `sample/` 兩檔 |
+| V3 全模組可匯入 | 通過：0 個失敗 |
+| V4 不寫真實資料 | 通過：測試前後無差異 |
+| R1 索引不變 | 通過：正式索引與 graph／審查檢視皆相同（57 個 `*.memory.json`） |
+| R2 CLI 不變 | 通過：25 份 `--help` 相同 |
+| R3 清洗不變 | 通過：59 個檔案與報告相同 |
+| H1 分檔是否順手 | 待使用者確認 |
+
+額外檢查：
+
+- 950 個頂層函式、類別與常數的 AST 與拆分前相同，差異只有 `_command_report` 的動態載入路徑，以及 `run_cleaning.py` 為了 import 同層模組加的一行 `sys.path`；註解 270 條皆保留。
+- `vocal_separator.py` 新舊版以真 ffmpeg 加假分離模型跑 5 種情境，輸出與產檔相同。
+- 暫時拿掉索引回復邏輯，`test_v2_write_rolls_back_all_formal_files_on_failure` 會失敗；還原後通過。
+- 本機沒有 `raw_qa.jsonl`，評分未用真實執行紀錄對照，只靠單元測試與 AST 比對。
+
+與設計的差異：
+
+- `indexing/`、`validation/` 多了放共用小工具的 `common`；`scoring/` 分成 `slots`、`records`、`metrics`、`readiness`、`summary`。
+- `review/gates` 改名 `decisions`：實際內容是人工決定的紀錄與套用。
+- 人聲分離另拆出 `vocal_config`、`vocal_model`，避免測速模組反向 import 入口檔；測速模組命名 `vocal_benchmark`，避免遮蔽第三方同名模組。

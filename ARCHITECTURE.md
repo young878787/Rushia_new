@@ -17,6 +17,21 @@
 
 `rushia_rag_eval` 與 LightRAG 同步路徑標示為**建置中，可能替換為其他記憶組件**。
 
+### 套件內部
+
+| 路徑 | 內容 |
+|---|---|
+| `rushia_transcribe/segmentation/`、`artifacts/` | 讀音檔／VAD／切 chunk；輸出、執行紀錄、舊檔遷移、完整性檢查 |
+| `rushia_memory/memory_tagger/` | `windows`（視窗規劃、prompt、work artifact）、`opencode`（呼叫模型與正規化）、`artifacts` |
+| `rushia_memory/indexing/` | `publish`（正式 v2 索引）、`v2_records`、`graph_views`、`review_gates`、`common` |
+| `rushia_memory/validation/`、`review/` | 產物驗證；人工審查的佇列、決定、dashboard |
+| `rushia_rag_eval/dataset/`、`lightrag/`、`scoring/` | 建題與 workspace；唯讀 client 與 crosswalk；評分與報告 |
+| `rushia_rag_eval/benchmark_readiness.py` | `benchmark_cli` 的 preflight 與 readiness 守門 |
+| `scripts/cleaning/run_cleaning.py` | 清洗入口；規則在 `cleaning_rules`，報告在 `cleaning_report` |
+| `python-audio-separator/` | 入口 `vocal_separator`；常數 `vocal_config`、`ffmpeg_convert`、`vocal_model`、`vocal_benchmark` |
+
+`indexing`、`validation`、`review`、`scoring` 的公開名稱由 `__init__.py` 再匯出；測試要 patch 時指到實際定義的子模組。
+
 ## 分層與依賴方向
 
 `rushia_transcribe`（ASR）→ 清洗 → `rushia_memory`（翻譯與記憶）→ LightRAG projection → `rushia_rag_eval`。
@@ -37,5 +52,5 @@
 
 ## 已知的結構債
 
-多個模組超過 800 行，`rushia_rag_eval/` 與 `rushia_transcribe/` 超過 10 個程式檔；拆分方案見
+`sample/ai_eval/` 有兩個檔案超過 800 行，處理方式待使用者決定，見
 [進行中的計畫](docs/plans/active/2027-01-01-split-oversized-modules.md)。
