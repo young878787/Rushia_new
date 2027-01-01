@@ -137,12 +137,12 @@ class MemoryReviewerHandler(http.server.SimpleHTTPRequestHandler):
 
 def run_server(port: int):
     """啟動 HTTP server（內層 process 使用）。"""
-    print(f"╔════════════════════════════════════════════╗")
-    print(f"║  Memory Reviewer Server                    ║")
+    print("╔════════════════════════════════════════════╗")
+    print("║  Memory Reviewer Server                    ║")
     print(f"║  http://localhost:{port:<5}                    ║")
     print(f"║  Project: {PROJECT_ROOT.name:<31} ║")
-    print(f"║  Hot-reload: enabled (watchdog)            ║")
-    print(f"╚════════════════════════════════════════════╝")
+    print("║  Hot-reload: enabled (watchdog)            ║")
+    print("╚════════════════════════════════════════════╝")
 
     server = http.server.HTTPServer(("localhost", port), MemoryReviewerHandler)
     try:

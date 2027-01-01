@@ -69,6 +69,7 @@ DEFAULT_NORMALIZATION = 0.9
 # 重試設定
 MAX_RETRIES = 3  # 最大重試次數
 RETRY_BASE_WAIT = 5  # 重試基礎等待秒數（指數退避：5, 10, 20...）
+FFMPEG_TIMEOUT_SECONDS = 3600  # 長直播轉檔留足餘裕，只擋卡死
 
 # 要跳過的子目錄名稱
 SKIP_SUBDIRS = {"only vioce", "only voice"}
@@ -284,6 +285,7 @@ def convert_to_pcm16_wav(
                 ],
                 capture_output=True,
                 text=True,
+                timeout=FFMPEG_TIMEOUT_SECONDS,
             )
             if result.returncode != 0:
                 stderr = result.stderr.strip() or f"ffmpeg exit code {result.returncode}"

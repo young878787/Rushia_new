@@ -1,0 +1,8 @@
+id: executor-needs-max-workers
+valid:
+  - "p = ThreadPoolExecutor(8)\n"
+  - "p = ProcessPoolExecutor(WORKERS, initializer=f)\n"
+  - "p = futures.ThreadPoolExecutor(thread_name_prefix='x', max_workers=2)\n"
+invalid:
+  - "p = ThreadPoolExecutor()\n"
+  - "p = concurrent.futures.ProcessPoolExecutor(initializer=f)\n"

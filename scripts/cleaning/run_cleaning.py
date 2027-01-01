@@ -724,13 +724,13 @@ def render_report(
     md.append("## 1. 對帳摘要\n")
     md.append("| metric | before | after | note |")
     md.append("| --- | --- | --- | --- |")
-    md.append(f"| input files | 45 | 45 | 全部 45 個 JSON 都處理 |")
+    md.append("| input files | 45 | 45 | 全部 45 個 JSON 都處理 |")
     md.append(f"| input segments | {totals['segments_in']} | {totals['segments_in']} | 不刪除任何段 |")
     md.append(f"| segments with text change | 0 | {totals['changed_segments']} | auto-apply 規則套用 |")
     md.append(f"| segments with normalization | 0 | {totals['norm_segments']} | 日文標準化 (whitespace/全形/標點) |")
     md.append(f"| segments flagged for review | 0 | {totals['review_segments']} | normalized + missing + need_review |")
     md.append(f"| segments marked skip_for_downstream | 0 | {totals['skip_segments']} | 念觀眾名子等下游跳過 |")
-    md.append(f"| dropped segments | 0 | 0 | 無刪除 |")
+    md.append("| dropped segments | 0 | 0 | 無刪除 |")
     md.append(
         f"| auto-apply rule hit total | – | {totals['rule_hits']} | {len(rules)} 條規則總命中 (含 v3 新增 R015-R018) |"
     )
@@ -795,7 +795,7 @@ def render_report(
     for r in rules:
         md.append(f"rule_id: {r['rule_id']}")
         md.append(f"type: {r['type']}")
-        md.append(f"column_name: text")
+        md.append("column_name: text")
         md.append(f'condition: "{r["condition"]}"')
         md.append(f'action: "{r["action"]}"')
         md.append(f'example_before: "{r["example_before"]}"')
@@ -1027,7 +1027,7 @@ def main() -> int:
     (REPORTS_DIR / "data_cleaning_report.md").write_text(md, encoding="utf-8")
 
     # 主控台摘要
-    print(f"\n=== 完成 (v3) ===")
+    print("\n=== 完成 (v3) ===")
     print(f"處理檔案: {len(file_stats)}")
     print(f"輸入 segments: {totals['segments_in']}")
     print(f"auto-replaced: {totals['changed_segments']}")
@@ -1050,8 +1050,8 @@ def main() -> int:
     print(f"  - data/cleaned/雜談/ ({len(file_stats)} 個清洗後 JSON)")
     print(f"  - data_review/review_queue.csv ({len(review_rows)} 列)")
     print(f"  - data_review/skip_queue.csv ({len(skip_rows)} 列)")
-    print(f"  - reports/data_cleaning_report.md")
-    print(f"  - reports/rules.json / lineage.json / validation.json / cleaning_summary.json")
+    print("  - reports/data_cleaning_report.md")
+    print("  - reports/rules.json / lineage.json / validation.json / cleaning_summary.json")
     return 0
 
 

@@ -7,7 +7,7 @@ from rushia_memory.io import now_taipei_iso, sha256_file
 from rushia_memory.schemas import ARTIFACT_WIKI_CONTEXT_PACK, CONTEXT_PACK_VERSION, SCHEMA_VERSION
 from rushia_memory.schemas.constants import ENTITY_METADATA, ENTITY_RELATIONSHIP_SEEDS
 
-from .loader import find_glossary_hits, load_vocab, load_wiki
+from .loader import find_glossary_hits as find_glossary_hits, load_vocab, load_wiki
 
 
 def _compact(text: object, *, max_chars: int = 180) -> str:

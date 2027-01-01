@@ -1,0 +1,9 @@
+id: no-sync-lock-across-await
+valid:
+  - "async def f():\n    async with self._lock:\n        await g()\n"
+  - "async def f():\n    with self._lock:\n        x = 1\n"
+  - "async def f():\n    with fake_clock():\n        await g()\n"
+invalid:
+  - "async def f():\n    with threading.RLock():\n        await g()\n"
+  - "async def f():\n    with self._lock:\n        await g()\n"
+  - "async def f():\n    with self._lock:\n        if a:\n            await g()\n"

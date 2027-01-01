@@ -134,7 +134,7 @@ async def process_audio_async(
         print(f"✅ 產生 {len(chunks)} 個 chunk")
 
         print("💾 匯出暫存音檔...")
-        temp_root.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(temp_root.mkdir, parents=True, exist_ok=True)
         chunk_files = export_chunks(wav_path, chunks, temp_root)
 
         print(
@@ -152,9 +152,12 @@ async def process_audio_async(
         punctuation_max_retries = max(0, getattr(args, "punctuation_max_retries", 0))
         transcribe_sem = asyncio.Semaphore(vllm_workers)
         punctuate_sem = asyncio.Semaphore(punctuation_workers)
-        transcribe_queue: asyncio.Queue[VllmQueueItem | None] = asyncio.Queue()
-        punctuate_queue: asyncio.Queue[PunctuationQueueItem | None] = asyncio.Queue()
-        write_queue: asyncio.Queue[WriteQueueItem | None] = asyncio.Queue()
+        # 滿載時 put 會等待；上限取「全部 chunk＋各 worker 的結束訊號」，正常流程不會滿。
+        # 不可調小：worker 啟動前就要放入全部 chunk。
+        queue_limit = len(chunks) + max(vllm_workers, punctuation_workers)
+        transcribe_queue: asyncio.Queue[VllmQueueItem | None] = asyncio.Queue(maxsize=queue_limit)
+        punctuate_queue: asyncio.Queue[PunctuationQueueItem | None] = asyncio.Queue(maxsize=queue_limit)
+        write_queue: asyncio.Queue[WriteQueueItem | None] = asyncio.Queue(maxsize=queue_limit)
 
         timeout_obj = aiohttp.ClientTimeout(total=args.timeout)
 

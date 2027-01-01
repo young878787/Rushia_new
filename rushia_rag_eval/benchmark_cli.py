@@ -12,7 +12,6 @@ import hashlib
 import importlib
 import json
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -527,6 +526,7 @@ def _runner_source_provenance() -> dict[str, Any]:
             capture_output=True,
             text=True,
             check=True,
+            timeout=30,
         ).stdout.strip()
         dirty = bool(
             subprocess.run(
@@ -535,9 +535,10 @@ def _runner_source_provenance() -> dict[str, Any]:
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=30,
             ).stdout.strip()
         )
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.SubprocessError):
         commit = None
         dirty = None
     return {

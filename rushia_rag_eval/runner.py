@@ -326,8 +326,7 @@ def _call_endpoint(
     config: RunnerConfig,
 ) -> dict[str, Any]:
     attempts = 0
-    while True:
-        attempts += 1
+    for attempts in range(1, config.retries + 2):
         started = time.perf_counter()
         try:
             return _trace_success(endpoint, request_payload, call(request_payload), attempts)
@@ -340,6 +339,7 @@ def _call_endpoint(
                 return trace
             if config.retry_backoff_seconds:
                 time.sleep(config.retry_backoff_seconds * attempts)
+    raise AssertionError("unreachable: the last attempt always returns")
 
 
 def _crosswalk_for_case(case: Mapping[str, Any], crosswalk_records: Mapping[str, Sequence[Mapping[str, Any]]] | None) -> dict[str, Any]:
@@ -518,7 +518,7 @@ def run_cases(
     crosswalk_index = _crosswalk_index(crosswalk_records)
     plan: list[tuple[Mapping[str, Any], str, int]] = []
     invalid_records: list[dict[str, Any]] = []
-    for index, case in enumerate(case_list):
+    for case in case_list:
         try:
             ordered_modes = modes_for_case(case, active_config)
         except Exception as exc:
@@ -549,10 +549,10 @@ def run_cases(
             "answer": Counter(),
         }
         for record in completed_records:
-            for field in endpoint_status_counts:
-                trace = record.get(field)
+            for endpoint in endpoint_status_counts:
+                trace = record.get(endpoint)
                 if isinstance(trace, Mapping):
-                    endpoint_status_counts[field][str(trace.get("status", "unknown"))] += 1
+                    endpoint_status_counts[endpoint][str(trace.get("status", "unknown"))] += 1
         progress_callback(
             {
                 "schema_version": 1,

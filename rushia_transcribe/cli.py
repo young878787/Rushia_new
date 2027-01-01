@@ -199,7 +199,7 @@ async def main_async() -> None:
 
     wav_dir = Path("data/audio/wav")
     data_dir = Path("data/raw")
-    data_dir.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(data_dir.mkdir, parents=True, exist_ok=True)
 
     migration_summary = migrate_legacy_outputs(
         wav_dir=wav_dir,

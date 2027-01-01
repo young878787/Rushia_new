@@ -1,0 +1,22 @@
+id: executor-needs-max-workers
+snapshots:
+  "p = ThreadPoolExecutor()\n":
+    labels:
+    - source: ThreadPoolExecutor()
+      style: primary
+      start: 4
+      end: 24
+    - source: ThreadPoolExecutor
+      style: secondary
+      start: 4
+      end: 22
+  "p = concurrent.futures.ProcessPoolExecutor(initializer=f)\n":
+    labels:
+    - source: concurrent.futures.ProcessPoolExecutor(initializer=f)
+      style: primary
+      start: 4
+      end: 57
+    - source: concurrent.futures.ProcessPoolExecutor
+      style: secondary
+      start: 4
+      end: 42

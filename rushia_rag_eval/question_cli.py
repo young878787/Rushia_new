@@ -11,7 +11,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Mapping
 
 from .dataset_builder import (
     QUESTION_TRACKS,
