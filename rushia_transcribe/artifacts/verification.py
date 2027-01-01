@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .types import Segment
+from ..types import Segment
 
 
 def _has_vad_speech(start: float, end: float, vad_segments: list[Segment]) -> bool:

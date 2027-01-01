@@ -19,8 +19,8 @@ from .config import (
 from .vocab import load_asr_vocab_terms, build_asr_system_prompt
 from .asr import check_vllm_server
 from .paths import scan_wav_files, get_json_output_path
-from .migration import migrate_legacy_outputs
-from .run_log import BatchRunLog, make_run_id
+from .artifacts.migration import migrate_legacy_outputs
+from .artifacts.run_log import BatchRunLog, make_run_id
 
 
 def parse_args() -> argparse.Namespace:
@@ -224,7 +224,7 @@ async def main_async() -> None:
         return
 
     from .pipeline import process_audio_async
-    from .vad import load_vad_model
+    from .segmentation.vad import load_vad_model
 
     vad_model = load_vad_model()
     print("🎙️ VAD 模型已載入")

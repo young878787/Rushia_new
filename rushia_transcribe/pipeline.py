@@ -11,14 +11,14 @@ from tqdm import tqdm
 
 from .types import Segment, VllmQueueItem, PunctuationQueueItem, WriteQueueItem
 from .paths import get_audio_relative_stem, get_chunk_log_path
-from .audio import get_audio_duration
-from .vad import vad_detect_segments
-from .chunking import merge_segments_to_chunks, export_chunks, filter_short_segments
+from .segmentation.audio import get_audio_duration
+from .segmentation.vad import vad_detect_segments
+from .segmentation.chunking import merge_segments_to_chunks, export_chunks, filter_short_segments
 from .asr import transcribe_chunk_async
 from .punctuation import add_punctuation_async
-from .output import write_json_outputs, append_chunk_log_output, make_write_item, cleanup_temp
-from .verification import verify_completeness
-from .run_log import BatchRunLog, make_chunk_issue
+from .artifacts.output import write_json_outputs, append_chunk_log_output, make_write_item, cleanup_temp
+from .artifacts.verification import verify_completeness
+from .artifacts.run_log import BatchRunLog, make_chunk_issue
 
 
 async def process_audio_async(

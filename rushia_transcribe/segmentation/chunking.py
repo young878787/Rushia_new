@@ -4,9 +4,9 @@ from pathlib import Path
 
 from pydub import AudioSegment
 
-from .config import TARGET_SAMPLE_RATE
-from .paths import get_audio_relative_stem
-from .types import Segment
+from ..config import TARGET_SAMPLE_RATE
+from ..paths import get_audio_relative_stem
+from ..types import Segment
 
 
 DEFAULT_MIN_EFFECTIVE_DURATION = 1.5

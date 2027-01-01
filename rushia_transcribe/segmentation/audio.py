@@ -5,7 +5,7 @@ import wave
 from pathlib import Path
 from typing import Any
 
-from .config import ASR_MAX_TOKENS
+from ..config import ASR_MAX_TOKENS
 
 
 def get_audio_duration(wav_path: Path) -> float:

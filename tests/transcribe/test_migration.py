@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rushia_transcribe.migration import migrate_legacy_outputs
+from rushia_transcribe.artifacts.migration import migrate_legacy_outputs
 
 
 class MigrationTests(unittest.TestCase):

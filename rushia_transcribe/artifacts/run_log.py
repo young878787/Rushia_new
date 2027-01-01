@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .output import format_timestamp
-from .types import Segment
+from ..types import Segment
 
 
 def make_run_id() -> str:

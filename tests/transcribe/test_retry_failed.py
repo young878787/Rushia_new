@@ -10,7 +10,7 @@ from rushia_transcribe.retry_failed import (
     rebuild_final_json_from_chunk_log,
     resolve_retry_report_path,
 )
-from rushia_transcribe.output import build_final_output_data
+from rushia_transcribe.artifacts.output import build_final_output_data
 
 
 class RetryFailedTests(unittest.TestCase):

@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .types import Segment, WriteQueueItem
+from ..types import Segment, WriteQueueItem
 
 
 def format_timestamp(seconds: float) -> str:

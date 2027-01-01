@@ -10,7 +10,7 @@ import aiohttp
 from tqdm import tqdm
 
 from .asr import transcribe_chunk_async
-from .output import (
+from .artifacts.output import (
     patch_chunk_log_record,
     rebuild_final_json_from_chunk_log,
     write_json_data,

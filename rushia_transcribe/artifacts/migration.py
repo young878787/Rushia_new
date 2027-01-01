@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from .paths import get_audio_relative_stem, get_chunk_log_path, get_json_output_path
+from ..paths import get_audio_relative_stem, get_chunk_log_path, get_json_output_path
 
 
 def _load_json(path: Path) -> dict[str, Any]:

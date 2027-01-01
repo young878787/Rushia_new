@@ -7,8 +7,8 @@ import torch
 from pydub import AudioSegment
 from silero_vad.utils_vad import get_speech_timestamps
 
-from .config import TARGET_SAMPLE_RATE
-from .types import Segment
+from ..config import TARGET_SAMPLE_RATE
+from ..types import Segment
 
 
 def load_vad_model() -> Any:

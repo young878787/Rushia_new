@@ -1,6 +1,6 @@
 import unittest
 
-from rushia_transcribe.chunking import filter_short_segments, merge_segments_to_chunks
+from rushia_transcribe.segmentation.chunking import filter_short_segments, merge_segments_to_chunks
 
 
 class ChunkingTests(unittest.TestCase):
