@@ -229,7 +229,6 @@ python scripts\check_dir_files.py
 python scripts\check_lint_sync.py
 ```
 
-- 行數檢查只剩 `sample/` 兩個參考檔未通過,見 [進行中的計畫](docs/plans/active/2027-01-01-split-oversized-modules.md)。
 - **不要重建 `.venv`**;直接 `& d:\Rushia_new\.venv\Scripts\Activate.ps1` 即可。
 - **不要把金鑰寫進程式碼、log、文件或 commit**。
 

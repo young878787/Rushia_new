@@ -50,7 +50,6 @@ python scripts/check_dir_files.py                     # 單一資料夾 ≤ 10 �
 - `data/`、`audio/`、`logs/`、`rag_storage/`、`.env`：不入版控的資料與本機設定。
 - `.venv/`：不要重建。
 - `rules/`、`rule-tests/`、`ruff.base.toml`、`scripts/check_*.py` 中列在 `lint-sync.sha256` 的檔：由個人工具箱同步，不在本 repo 手改。
-- `sample/`：其他專案帶來的參考程式，不是本專案的一部分。
 
 ## 工作流程
 

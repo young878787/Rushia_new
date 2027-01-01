@@ -49,8 +49,3 @@
 | `data/memory/work/` | 視窗中間產物，供續跑重用 |
 | `data/rag_eval/` | 凍結題庫與建題 workspace |
 | `logs/`、`reports/`、`rag_storage/` | 執行紀錄、報告、LightRAG 儲存 |
-
-## 已知的結構債
-
-`sample/ai_eval/` 有兩個檔案超過 800 行，處理方式待使用者決定，見
-[進行中的計畫](docs/plans/active/2027-01-01-split-oversized-modules.md)。

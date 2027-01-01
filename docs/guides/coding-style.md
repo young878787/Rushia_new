@@ -23,7 +23,7 @@
 
 | 檢查 | 設定 | 要點 |
 |---|---|---|
-| Ruff | `ruff.toml`（繼承 `ruff.base.toml`） | 只開抓 bug 的規則；`sample/` 排除 |
+| Ruff | `ruff.toml`（繼承 `ruff.base.toml`） | 只開抓 bug 的規則 |
 | ast-grep | `sgconfig.yml`、`rules/` | 逾時、佇列上限、不得 sleep 輪詢等 |
 | 行數／檔數 | `scripts/check_file_lines.py`、`check_dir_files.py` | 800 行、每資料夾 10 個程式檔 |
 | 同步檔 | `scripts/check_lint_sync.py` | 工具箱同步的檔不得手改 |

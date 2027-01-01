@@ -5,7 +5,6 @@
 ## 框架
 
 標準庫 `unittest`。`.venv` 沒有安裝 pytest，不要用 pytest（舊 README 亦寫明禁止，commit `ff7a74b`，未記錄原因）。
-`sample/` 底下的 pytest 檔是其他專案的參考程式，不在本專案測試範圍。
 
 ## 分層節奏
 
