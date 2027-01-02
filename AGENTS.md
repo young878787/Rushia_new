@@ -24,6 +24,7 @@
 | 守則全文（**現行規則以此為準**） | `docs/guides/coding-style.md` |
 | 非同步、併發、佇列、逾時 | `docs/guides/concurrency.md` |
 | 測試指令、分層節奏 | `docs/guides/testing.md` |
+| 提示詞寫法與可複製的範本 | `docs/guides/prompt-spec.md` |
 | Lint 設定與 CI | `ruff.toml`、`sgconfig.yml`、`rules/`、`.github/workflows/lint.yml` |
 | 計畫：進行中／結案（不刪） | `docs/plans/active/`、`docs/plans/completed/` |
 
