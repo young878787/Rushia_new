@@ -124,7 +124,7 @@ notepad .env
 | `MODEL_API_KEY` | 否 | vLLM 有設 `--api-key` 時填同值;留空不帶 `Authorization` header |
 | `MODEL_NAME` | 是 | vLLM 端掛載的模型 id |
 
-請求會關閉 thinking,回應裡殘留的 `<think>` 由後端濾掉。
+目前模型是 Muse Glimmer 1.5,思考強度用模型預設值;以串流接收,思考內容由後端濾掉,只留正文。
 
 ---
 

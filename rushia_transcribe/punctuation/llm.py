@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import re
 
-from rushia_model import ModelSettings, post_chat, strip_thinking
+from rushia_model import MODEL_TEMPERATURE, ModelSettings, post_chat, strip_thinking
 
 from ..config import (
     PUNCTUATION_MAX_TOKENS,
     PUNCTUATION_TIMEOUT,
-    PUNCTUATION_TEMPERATURE,
 )
 
 
@@ -93,7 +92,7 @@ def _call_punctuation(text: str, punctuation_client: ModelSettings) -> str:
         api_key=punctuation_client.api_key,
         model=punctuation_client.model,
         messages=_build_punctuation_messages(text),
-        temperature=PUNCTUATION_TEMPERATURE,
+        temperature=MODEL_TEMPERATURE,
         max_tokens=max(256, min(PUNCTUATION_MAX_TOKENS, int(len(text) * 2.5) + 256)),
         timeout=PUNCTUATION_TIMEOUT,
     )

@@ -17,7 +17,8 @@ ADR 只記「為什麼」。**現行規則看 `docs/guides/coding-style.md`、`d
 | [0007](0007-data-directory-layout.md) | 資料統一放 data/ | 採用 | 資料 | — | — |
 | [0008](0008-index-without-merge.md) | 索引不合併、原子覆寫 | 採用 | 資料 | — | `test:tests/memory/test_rushia_memory_indexing.py` |
 | [0009](0009-deterministic-rag-eval.md) | 確定性 RAG 評測 | 採用 | 評測 | — | `test:tests/rag_eval` |
-| [0010](0010-single-shared-model.md) | 全專案共用單一模型 | 採用 | 設定 | — | `test:tests/tooling/test_rushia_model.py` |
+| [0010](0010-single-shared-model.md) | 全專案共用單一模型 | 採用 | 設定 | 0011 | `test:tests/tooling/test_rushia_model.py` |
+| [0011](0011-thinking-on-with-streaming.md) | 開啟思考並以串流接收 | 採用 | 設定 | — | `test:tests/tooling/test_rushia_model.py` |
 
 ## 引用寫法
 

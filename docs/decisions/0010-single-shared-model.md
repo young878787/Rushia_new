@@ -1,6 +1,6 @@
 # 0010 全專案共用單一模型
 
-- 狀態：採用（取代 [0005](0005-split-translation-and-memory-models.md)）
+- 狀態：採用（取代 [0005](0005-split-translation-and-memory-models.md)；第 3、4 條被 [0011](0011-thinking-on-with-streaming.md) 修改）
 - 日期：2027-01-02
 - 來源：使用者 2027-01-02 的決定
 

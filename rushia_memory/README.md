@@ -17,8 +17,9 @@ MODEL_API_KEY=
 MODEL_NAME=
 ```
 
-Leave `MODEL_API_KEY` empty if vLLM runs without `--api-key`. Thinking is
-disabled in the request, and any `<think>` text left in the reply is removed.
+Leave `MODEL_API_KEY` empty if vLLM runs without `--api-key`. The model
+thinks at its default effort; replies are streamed and only the final answer is
+kept.
 
 Translation uses a five-segment sliding context window (two preceding, target,
 two following segments). Context is supplied only for disambiguation; each
@@ -27,7 +28,8 @@ target segment.
 
 Memory organization uses independent 15-segment windows with stride 10. Each
 window receives the complete `ja_raw_text`, `ja_text`, and `zh_tw_text` for its
-eligible segments, with an output limit of 32768 tokens. Items are evidence-bound; relationship claims without explicit
+eligible segments, with an answer limit of 32768 tokens (thinking has its own
+allowance). Items are evidence-bound; relationship claims without explicit
 source evidence are rejected during normalization.
 
 ## Commands

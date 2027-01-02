@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from rushia_model import MODEL_PROVIDER, load_model_settings, post_chat, strip_thinking
+from rushia_model import MODEL_PROVIDER, MODEL_TEMPERATURE, load_model_settings, post_chat, strip_thinking
 
 
 class TranslationMemoryResponseError(ValueError):
@@ -25,10 +25,10 @@ class TranslationMemoryClient:
     api_key: str
     url: str
     model: str
-    thinking: str = "disabled"  # 一律關閉；保留欄位供產物與續跑契約記錄
+    thinking: str = "enabled"  # 模型固定會思考；保留欄位供產物與續跑契約記錄
     timeout: float = 600.0
     max_tokens: int = 32768
-    temperature: float = 0.0
+    temperature: float = MODEL_TEMPERATURE
     _response_failures: list[dict[str, Any]] = field(default_factory=list, init=False, repr=False, compare=False)
 
     def record_response_failure(self, diagnostics: dict[str, Any]) -> None:

@@ -1,21 +1,31 @@
 from __future__ import annotations
 
+import json
 import os
 import unittest
 from unittest.mock import MagicMock, patch
 
+import requests
+
 from rushia_memory.translation.llm import TranslationMemoryClient, TranslationMemoryResponseError
-from rushia_model import ModelSettings, load_model_settings, post_chat, strip_thinking
+from rushia_model import THINKING_MAX_TOKENS, ModelSettings, load_model_settings, post_chat, strip_thinking
 from rushia_rag_eval.dataset.llm_client import QuestionClient, QuestionResponseError
 from rushia_transcribe.punctuation import add_punctuation
 
 URL = "http://gpu-host:8000/v1/chat/completions"
 
 
-def _response(**message: str) -> MagicMock:
+def _stream(*chunks: dict) -> MagicMock:
     response = MagicMock()
-    response.json.return_value = {"choices": [{"message": message, "finish_reason": "stop"}]}
+    response.__enter__.return_value = response
+    response.iter_lines.side_effect = lambda: iter(
+        [b": keep-alive", b""] + [b"data: " + json.dumps(chunk, ensure_ascii=False).encode() for chunk in chunks]
+    )
     return response
+
+
+def _response(**message: str) -> MagicMock:
+    return _stream({"choices": [{"delta": message}]}, {"choices": [{"delta": {}, "finish_reason": "stop"}]})
 
 
 class ModelSettingsTests(unittest.TestCase):
@@ -45,15 +55,47 @@ class ThinkingFilterTests(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(strip_thinking(raw), expected)
 
-    def test_request_disables_thinking_and_omits_empty_key(self) -> None:
+    def test_request_reserves_thinking_tokens_and_omits_empty_key(self) -> None:
         args = {"url": URL, "model": "m", "messages": [], "temperature": 0.0, "max_tokens": 8, "timeout": 5.0}
         with patch("rushia_model.requests.post", return_value=_response(content="ok")) as post:
             post_chat(api_key="", **args)
             self.assertNotIn("Authorization", post.call_args.kwargs["headers"])
             post_chat(api_key="k", **args)
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer k")
-        self.assertEqual(post.call_args.kwargs["json"]["chat_template_kwargs"], {"enable_thinking": False})
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["max_tokens"], 8 + THINKING_MAX_TOKENS)
+        self.assertEqual((body["top_p"], body["top_k"]), (0.95, 64))
+        self.assertNotIn("reasoning_effort", body)
+        self.assertNotIn("chat_template_kwargs", body)
         self.assertEqual(post.call_args.kwargs["timeout"], 5.0)
+
+    def _post(self, response: MagicMock, *, timeout: float = 5.0) -> dict:
+        with patch("rushia_model.requests.post", return_value=response):
+            return post_chat(
+                url=URL, api_key="", model="m", messages=[], temperature=1.0, max_tokens=8, timeout=timeout
+            )
+
+    def test_stream_is_joined_and_keeps_thinking_separate(self) -> None:
+        result = self._post(
+            _stream(
+                {"id": "r1", "choices": [{"delta": {"role": "assistant", "reasoning_content": "考え"}}]},
+                {"id": "r1", "choices": [{"delta": {"content": "今日は、"}}]},
+                {"id": "r1", "choices": [{"delta": {"content": "晴れ。"}, "finish_reason": "stop"}]},
+                {"id": "r1", "choices": [], "usage": {"completion_tokens": 3}},
+            )
+        )
+        message = {"role": "assistant", "content": "今日は、晴れ。", "reasoning_content": "考え"}
+        self.assertEqual(result["choices"], [{"message": message, "finish_reason": "stop"}])
+        self.assertEqual((result["id"], result["usage"]), ("r1", {"completion_tokens": 3}))
+
+    def test_incomplete_failed_or_late_stream_is_an_error(self) -> None:
+        partial = {"choices": [{"delta": {"content": "半截"}}]}
+        with self.assertRaises(requests.exceptions.ConnectionError):
+            self._post(_stream(partial))
+        with self.assertRaises(requests.exceptions.ConnectionError):
+            self._post(_stream(partial, {"error": {"message": "boom"}}))
+        with self.assertRaises(requests.exceptions.Timeout):
+            self._post(_stream(partial), timeout=-1.0)
 
     def test_every_client_drops_thinking_from_the_answer(self) -> None:
         memory = TranslationMemoryClient(api_key="", url=URL, model="m")

@@ -73,7 +73,7 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
             client = create_client_from_env()
 
         self.assertEqual(client.url, "http://gpu-host:8000/v1/chat/completions")
-        self.assertEqual((client.api_key, client.model, client.thinking), ("test-key", "shared-model", "disabled"))
+        self.assertEqual((client.api_key, client.model, client.thinking), ("test-key", "shared-model", "enabled"))
 
     def test_organize_uses_one_minimal_request_and_deterministic_artifact(self) -> None:
         client = _CapturingClient(

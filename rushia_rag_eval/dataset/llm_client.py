@@ -6,7 +6,7 @@ from typing import Any
 
 import requests
 
-from rushia_model import load_model_settings, post_chat, strip_thinking
+from rushia_model import MODEL_TEMPERATURE, load_model_settings, post_chat, strip_thinking
 
 
 class QuestionResponseError(ValueError):
@@ -25,7 +25,7 @@ class QuestionClient:
     url: str
     model: str
     timeout: float = 600.0
-    temperature: float = 0.1
+    temperature: float = MODEL_TEMPERATURE
 
     def chat_json(self, messages: list[dict[str, str]], *, max_tokens: int = 4096) -> dict[str, Any]:
         try:
