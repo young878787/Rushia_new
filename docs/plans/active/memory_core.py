@@ -143,7 +143,10 @@ class Result:
 def negation_flip(gist: str, src: str) -> str | None:
     """大意說「不吵」，原文卻只說過「很吵」，反過來也算。只看緊接在後面的字。"""
     skip = set("是的了在有會要能太想到就再用可")
-    neg = lambda t: set(re.findall(r"[不沒別][太會要能想用再]?([\u3400-\u9fff])", t)) - skip
+
+    def neg(t):
+        return set(re.findall(r"[不沒別][太會要能想用再]?([\u3400-\u9fff])", t)) - skip
+
     for ch in neg(gist):
         if ch in src and ch not in neg(src):
             return "不" + ch
