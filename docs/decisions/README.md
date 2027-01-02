@@ -12,11 +12,12 @@ ADR 只記「為什麼」。**現行規則看 `docs/guides/coding-style.md`、`d
 | [0002](0002-rolling-window-memory.md) | 滾動視窗記憶整理、不合併 | 採用 | 記憶 | — | `test:tests/memory/test_rushia_memory_llm_contract.py` |
 | [0003](0003-no-source-truncation.md) | 傳送完整來源文字 | 採用 | 記憶 | — | `test:tests/memory/test_rushia_memory_llm_contract.py` |
 | [0004](0004-translation-context-window.md) | 翻譯帶前後文 | 採用 | 翻譯 | — | `test:tests/memory/test_rushia_memory_llm_contract.py` |
-| [0005](0005-split-translation-and-memory-models.md) | 翻譯與記憶模型分開 | 採用 | 設定 | — | `test:tests/memory/test_rushia_memory_llm_contract.py` |
+| [0005](0005-split-translation-and-memory-models.md) | 翻譯與記憶模型分開 | 被 0010 取代 | 設定 | 0010 | — |
 | [0006](0006-artifacts-are-source-of-truth.md) | 產物是唯一事實來源 | 採用 | 架構 | — | — |
 | [0007](0007-data-directory-layout.md) | 資料統一放 data/ | 採用 | 資料 | — | — |
 | [0008](0008-index-without-merge.md) | 索引不合併、原子覆寫 | 採用 | 資料 | — | `test:tests/memory/test_rushia_memory_indexing.py` |
 | [0009](0009-deterministic-rag-eval.md) | 確定性 RAG 評測 | 採用 | 評測 | — | `test:tests/rag_eval` |
+| [0010](0010-single-shared-model.md) | 全專案共用單一模型 | 採用 | 設定 | — | `test:tests/tooling/test_rushia_model.py` |
 
 ## 引用寫法
 

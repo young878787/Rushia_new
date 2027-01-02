@@ -15,7 +15,7 @@ from rushia_memory.schemas.constants import (
     MEMORY_TEMPORAL_SCOPES,
     PRIMARY_ENTITY_ID,
 )
-from rushia_memory.translation.opencode import TranslationMemoryClient
+from rushia_memory.translation.llm import TranslationMemoryClient
 
 MEMORY_WINDOW_SIZE = 15
 MEMORY_WINDOW_STRIDE = 10

@@ -3,8 +3,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import os
+import sys
 from pathlib import Path
+
+from rushia_model import load_model_settings
 
 from .config import (
     DEFAULT_ASR_VOCAB_PATH,
@@ -12,9 +14,6 @@ from .config import (
     DEFAULT_ASR_BASE_URL,
     ASR_API_KEY,
     ASR_MODEL_NAME,
-    PUNCTUATION_PROVIDER,
-    PUNCTUATION_MODEL,
-    GOOGLE_PUNCTUATION_MODEL,
 )
 from .vocab import load_asr_vocab_terms, build_asr_system_prompt
 from .asr import check_vllm_server
@@ -118,35 +117,18 @@ def parse_args() -> argparse.Namespace:
         help="vLLM ASR 失敗 chunk 重新排入 queue 的最大次數（預設：2）",
     )
     parser.add_argument(
-        "--punctuation-provider",
-        type=str,
-        choices=["google", "opencode"],
-        default=PUNCTUATION_PROVIDER,
-        help=f"標點 provider（預設：{PUNCTUATION_PROVIDER}）",
-    )
-    parser.add_argument(
         "--punctuation-concurrency",
-        "--gemini-concurrency",
         dest="punctuation_concurrency",
         type=int,
         default=3,
-        help="標點 worker 數量（預設：3；--gemini-concurrency 為相容舊參數）",
-    )
-    parser.add_argument(
-        "--punctuation-model",
-        "--gemini-model",
-        dest="punctuation_model",
-        type=str,
-        default=PUNCTUATION_MODEL,
-        help=f"標點模型名稱（預設：{PUNCTUATION_MODEL}；--gemini-model 為相容舊參數）",
+        help="標點 worker 數量（預設：3）",
     )
     parser.add_argument(
         "--punctuation-max-retries",
-        "--gemini-max-retries",
         dest="punctuation_max_retries",
         type=int,
         default=2,
-        help="標點失敗 chunk 重新排入 queue 的最大次數（預設：2；--gemini-max-retries 為相容舊參數）",
+        help="標點失敗 chunk 重新排入 queue 的最大次數（預設：2）",
     )
     return parser.parse_args()
 
@@ -162,16 +144,11 @@ async def main_async() -> None:
 
     args = parse_args()
 
-    from .punctuation.client import load_env, create_punctuation_client
-
-    if args.punctuation_model == PUNCTUATION_MODEL:
-        args.punctuation_model = os.getenv("PUNCTUATION_MODEL") or (
-            os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")
-            if args.punctuation_provider == "opencode"
-            else os.getenv("GEMINI_PUNCTUATION_MODEL", GOOGLE_PUNCTUATION_MODEL)
-        )
-
-    load_env(args.punctuation_provider)
+    try:
+        punctuation_client = load_model_settings()
+    except ValueError as exc:
+        print(f"❌ 錯誤：{exc}", file=sys.stderr)
+        sys.exit(1)
     print("🔑 環境變數已載入")
 
     asr_vocab_terms = load_asr_vocab_terms(
@@ -184,8 +161,7 @@ async def main_async() -> None:
     else:
         print("📚 ASR 詞彙提示未載入，使用預設 prompt")
 
-    punctuation_client = create_punctuation_client(args.punctuation_provider)
-    print(f"🤖 標點 provider 已建立：{args.punctuation_provider}（模型：{args.punctuation_model}）")
+    print(f"🤖 標點模型：{punctuation_client.model}")
 
     print(f"🔌 檢查 vLLM ASR 伺服器：{args.base_url}")
     print(

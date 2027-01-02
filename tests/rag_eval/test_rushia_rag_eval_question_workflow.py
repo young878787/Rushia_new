@@ -13,7 +13,7 @@ from rushia_rag_eval.dataset.dataset_builder import (
     validate_draft_pairs,
     validate_evidence_provenance,
 )
-from rushia_rag_eval.dataset.opencode_client import OpenCodeQuestionResponseError, parse_single_json_object
+from rushia_rag_eval.dataset.llm_client import QuestionResponseError, parse_single_json_object
 from rushia_rag_eval.question_cli import (
     _balanced_source_pairs,
     _evidence_candidates,
@@ -276,7 +276,7 @@ class QuestionWorkflowTests(unittest.TestCase):
 
     def test_strict_json_and_translation_draft_contract(self) -> None:
         self.assertEqual(parse_single_json_object('{"ok":true}'), {"ok": True})
-        with self.assertRaises(OpenCodeQuestionResponseError):
+        with self.assertRaises(QuestionResponseError):
             parse_single_json_object('{"first":1}{"second":2}')
         draft = generate_translation_draft(
             _FakeQuestionClient(),

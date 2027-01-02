@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
 
-import requests
-from dotenv import load_dotenv
+from rushia_model import MODEL_PROVIDER, load_model_settings, post_chat, strip_thinking
 
 
 class TranslationMemoryResponseError(ValueError):
@@ -27,9 +25,9 @@ class TranslationMemoryClient:
     api_key: str
     url: str
     model: str
-    thinking: str = "disabled"
-    timeout: float = 180.0
-    max_tokens: int = 4096
+    thinking: str = "disabled"  # 一律關閉；保留欄位供產物與續跑契約記錄
+    timeout: float = 600.0
+    max_tokens: int = 32768
     temperature: float = 0.0
     _response_failures: list[dict[str, Any]] = field(default_factory=list, init=False, repr=False, compare=False)
 
@@ -42,29 +40,21 @@ class TranslationMemoryClient:
         return failures
 
     def chat_json(self, messages: list[dict[str, str]], *, max_tokens: int = 2048) -> dict[str, Any]:
-        response = requests.post(
-            self.url,
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": self.model,
-                "messages": messages,
-                "temperature": self.temperature,
-                "max_tokens": max_tokens,
-                "thinking": {"type": self.thinking},
-            },
+        data = post_chat(
+            url=self.url,
+            api_key=self.api_key,
+            model=self.model,
+            messages=messages,
+            temperature=self.temperature,
+            max_tokens=max_tokens,
             timeout=self.timeout,
         )
-        response.raise_for_status()
-        data = response.json()
         try:
             choice = data["choices"][0]
             message = choice["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise TranslationMemoryResponseError(
-                "OpenCode returned unexpected response shape",
+                "Model returned unexpected response shape",
                 diagnostics={
                     "failure_kind": "unexpected_response_shape",
                     "model": self.model,
@@ -79,61 +69,27 @@ class TranslationMemoryClient:
             data,
             message=message,
             finish_reason=choice.get("finish_reason"),
-            content=_stringify_message_content(message.get("content") if isinstance(message, dict) else message),
+            content=strip_thinking(
+                _stringify_message_content(message.get("content") if isinstance(message, dict) else message)
+            ),
             model=self.model,
             url=self.url,
             thinking=self.thinking,
             requested_max_tokens=max_tokens,
         )
-        content = _select_content_before_parse(diagnostics)
+        content = diagnostics["content_before_parse"]
         if not content.strip():
             raise TranslationMemoryResponseError(
-                _format_response_error("OpenCode response content is empty", diagnostics),
+                _format_response_error("Model response content is empty", diagnostics),
                 diagnostics={**diagnostics, "failure_kind": "empty_content"},
             )
         return parse_json_response(content, diagnostics=diagnostics)
 
 
 def create_client_from_env() -> TranslationMemoryClient:
-    return _create_client_from_env("TRANSLATION")
-
-
-def create_memory_client_from_env() -> TranslationMemoryClient:
-    return _create_client_from_env("MEMORY", fallback_prefix="TRANSLATION")
-
-
-def _create_client_from_env(prefix: str, *, fallback_prefix: str | None = None) -> TranslationMemoryClient:
-    load_dotenv()
-    api_key = os.getenv("OPENCODE_GO_API_KEY")
-    if not api_key:
-        raise ValueError("OPENCODE_GO_API_KEY is required")
-    fallback = fallback_prefix or prefix
-    return TranslationMemoryClient(
-        api_key=api_key,
-        url=os.getenv("OPENCODE_GO_CHAT_COMPLETIONS_URL", "https://opencode.ai/zen/go/v1/chat/completions"),
-        model=os.getenv(
-            f"{prefix}_MODEL",
-            os.getenv(
-                f"{fallback}_MODEL",
-                os.getenv(
-                    "OPENCODE_TRANSLATION_MODEL",
-                    os.getenv("PUNCTUATION_MODEL", os.getenv("OPENCODE_GO_PUNCTUATION_MODEL", "deepseek-v4-flash")),
-                ),
-            ),
-        ),
-        thinking=os.getenv(f"{prefix}_THINKING", os.getenv(f"{fallback}_THINKING", os.getenv("OPENCODE_GO_THINKING", "disabled"))),
-        timeout=float(os.getenv(f"{prefix}_TIMEOUT", os.getenv(f"{fallback}_TIMEOUT", os.getenv("OPENCODE_GO_TIMEOUT", "180")))),
-        max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", os.getenv(f"{fallback}_MAX_TOKENS", os.getenv("OPENCODE_GO_MAX_TOKENS", "4096")))),
-        temperature=float(
-            os.getenv(
-                f"{prefix}_TEMPERATURE",
-                os.getenv(
-                    f"{fallback}_TEMPERATURE",
-                    os.getenv("OPENCODE_GO_TEMPERATURE", "0"),
-                ),
-            )
-        ),
-    )
+    """翻譯與記憶整理共用同一個模型。"""
+    settings = load_model_settings()
+    return TranslationMemoryClient(api_key=settings.api_key, url=settings.url, model=settings.model)
 
 
 def parse_json_response(content: str, *, diagnostics: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -156,7 +112,7 @@ def parse_json_response(content: str, *, diagnostics: dict[str, Any] | None = No
             }
         )
         raise TranslationMemoryResponseError(
-            _format_response_error("OpenCode JSON parse failed", payload),
+            _format_response_error("Model JSON parse failed", payload),
             diagnostics=payload,
         ) from exc
     if not isinstance(data, dict):
@@ -169,7 +125,7 @@ def parse_json_response(content: str, *, diagnostics: dict[str, Any] | None = No
             }
         )
         raise TranslationMemoryResponseError(
-            _format_response_error("OpenCode JSON response must be an object", payload),
+            _format_response_error("Model JSON response must be an object", payload),
             diagnostics=payload,
         )
     return data
@@ -281,7 +237,7 @@ def _build_response_diagnostics(
     requested_max_tokens: int,
 ) -> dict[str, Any]:
     diagnostics = {
-        "provider": "opencode",
+        "provider": MODEL_PROVIDER,
         "model": model,
         "url": url,
         "thinking": thinking,
@@ -290,7 +246,6 @@ def _build_response_diagnostics(
         "finish_reason": finish_reason,
         "raw_message": deepcopy(message),
         "content_before_parse": content,
-        "selected_text_source": "content",
     }
     if isinstance(message, dict):
         if "reasoning_content" in message:
@@ -298,30 +253,6 @@ def _build_response_diagnostics(
         if "reasoning" in message:
             diagnostics["reasoning"] = deepcopy(message.get("reasoning"))
     return diagnostics
-
-
-def _select_content_before_parse(diagnostics: dict[str, Any]) -> str:
-    content = str(diagnostics.get("content_before_parse") or "")
-    if content.strip():
-        diagnostics["selected_text_source"] = "content"
-        return content
-
-    reasoning_content = diagnostics.get("reasoning_content")
-    if isinstance(reasoning_content, str) and reasoning_content.strip():
-        diagnostics["content_before_parse"] = reasoning_content
-        diagnostics["selected_text_source"] = "reasoning_content"
-        return reasoning_content
-
-    reasoning = diagnostics.get("reasoning")
-    if reasoning not in (None, ""):
-        reasoning_text = _stringify_message_content(reasoning)
-        if reasoning_text.strip():
-            diagnostics["content_before_parse"] = reasoning_text
-            diagnostics["selected_text_source"] = "reasoning"
-            return reasoning_text
-
-    diagnostics["selected_text_source"] = "content"
-    return content
 
 
 def _format_response_error(prefix: str, diagnostics: dict[str, Any]) -> str:

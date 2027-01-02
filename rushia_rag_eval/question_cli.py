@@ -13,6 +13,8 @@ from pathlib import Path
 import sys
 from typing import Any, Callable, Mapping
 
+from rushia_model import MODEL_PROVIDER
+
 from .dataset.dataset_builder import (
     QUESTION_TRACKS,
     apply_review_decisions,
@@ -27,7 +29,7 @@ from .dataset.dataset_builder import (
     write_jsonl,
 )
 from .execution_log import ExecutionLogSink
-from .dataset.opencode_client import create_question_client_from_env
+from .dataset.llm_client import create_question_client_from_env
 from .path_config import DEFAULT_DATASET_ROOT, DEFAULT_WORKSPACE_ROOT, EvaluationPaths
 from .progress import TerminalProgressBar
 from .dataset.source_sampler import create_source_snapshot, write_source_snapshot
@@ -75,7 +77,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     build_parser.add_argument(
         "--generate-candidates",
         action="store_true",
-        help="Use OpenCode only to create candidate drafts from the frozen source snapshot.",
+        help="Use the model only to create candidate drafts from the frozen source snapshot.",
     )
     build_parser.add_argument(
         "--replace",
@@ -691,7 +693,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         execution_log.emit(state="started", phase=args.command)
         if args.command == "build" and getattr(args, "generate_candidates", False):
             execution_log.emit_provider_call(
-                provider="opencode",
+                provider=MODEL_PROVIDER,
                 purpose="candidate_generation",
                 attempt=1,
                 status="started",
@@ -728,7 +730,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         }
         if args.command == "build" and getattr(args, "generate_candidates", False):
             execution_log.emit_provider_call(
-                provider="opencode",
+                provider=MODEL_PROVIDER,
                 purpose="candidate_generation",
                 attempt=1,
                 status="succeeded",

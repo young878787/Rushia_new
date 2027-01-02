@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from rushia_model import MODEL_PROVIDER
 from rushia_memory.io import now_taipei_iso
 from rushia_memory.schemas import (
     ARTIFACT_BILINGUAL_TRANSCRIPT,
@@ -12,7 +13,7 @@ from rushia_memory.schemas import (
 )
 from rushia_memory.wiki_context import find_glossary_hits
 
-from .opencode import TranslationMemoryClient, translate_segment
+from .llm import TranslationMemoryClient, translate_segment
 
 
 TRANSLATION_CONTEXT_RADIUS = 2
@@ -84,7 +85,7 @@ def build_bilingual_artifact(
         "source_path": file_item["source_path"],
         "input_fingerprint": file_item["input_fingerprint"],
         "generated_at": now_taipei_iso(),
-        "provider": "opencode" if not dry_run else "dry_run",
+        "provider": MODEL_PROVIDER if not dry_run else "dry_run",
         "model": getattr(client, "model", None) if client else None,
         "reasoning_mode": "disabled" if dry_run else getattr(client, "thinking", None),
         "temperature": None if dry_run else getattr(client, "temperature", None),

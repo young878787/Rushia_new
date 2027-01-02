@@ -2,21 +2,17 @@ from __future__ import annotations
 
 import re
 
-import requests
+from rushia_model import ModelSettings, post_chat, strip_thinking
 
 from ..config import (
-    PUNCTUATION_MODEL,
-    PUNCTUATION_THINKING,
     PUNCTUATION_MAX_TOKENS,
     PUNCTUATION_TIMEOUT,
     PUNCTUATION_TEMPERATURE,
 )
 
-from .client import PunctuationClient
 
-
-def _build_opencode_punctuation_messages(text: str) -> list[dict[str, str]]:
-    """建立 OpenCode Go 專用 prompt，讓模型只做日文 ASR 標點後處理。"""
+def _build_punctuation_messages(text: str) -> list[dict[str, str]]:
+    """建立標點 prompt，讓模型只做日文 ASR 標點後處理。"""
     return [
         {
             "role": "system",
@@ -63,7 +59,7 @@ def _build_opencode_punctuation_messages(text: str) -> list[dict[str, str]]:
     ]
 
 
-def _clean_opencode_punctuation_output(result: str) -> str:
+def _clean_punctuation_output(result: str) -> str:
     """清理模型偶爾附帶的 label、tag 或 fenced block。"""
     cleaned = result.strip()
 
@@ -90,44 +86,28 @@ def _clean_opencode_punctuation_output(result: str) -> str:
     return cleaned
 
 
-def _call_opencode_punctuation(
-    text: str,
-    punctuation_client: PunctuationClient,
-    model: str = PUNCTUATION_MODEL,
-) -> str:
-    """呼叫 OpenCode Go 的 OpenAI-compatible chat completions API。"""
-    if not punctuation_client.opencode_api_key:
-        raise ValueError("OPENCODE_GO_API_KEY is required for opencode punctuation")
-
-    max_tokens = max(256, min(PUNCTUATION_MAX_TOKENS, int(len(text) * 2.5) + 256))
-    response = requests.post(
-        punctuation_client.opencode_url,
-        headers={
-            "Authorization": f"Bearer {punctuation_client.opencode_api_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": model,
-            "messages": _build_opencode_punctuation_messages(text),
-            "temperature": PUNCTUATION_TEMPERATURE,
-            "max_tokens": max_tokens,
-            "thinking": {"type": PUNCTUATION_THINKING},
-        },
+def _call_punctuation(text: str, punctuation_client: ModelSettings) -> str:
+    """呼叫共用模型為日文補標點。"""
+    data = post_chat(
+        url=punctuation_client.url,
+        api_key=punctuation_client.api_key,
+        model=punctuation_client.model,
+        messages=_build_punctuation_messages(text),
+        temperature=PUNCTUATION_TEMPERATURE,
+        max_tokens=max(256, min(PUNCTUATION_MAX_TOKENS, int(len(text) * 2.5) + 256)),
         timeout=PUNCTUATION_TIMEOUT,
     )
-    response.raise_for_status()
-    data = response.json()
 
     try:
         result = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise ValueError(f"OpenCode returned unexpected response shape: {data}") from exc
+        raise ValueError(f"Model returned unexpected response shape: {data}") from exc
 
     if not result or not str(result).strip():
-        raise ValueError("OpenCode returned empty or invalid text response")
+        raise ValueError("Model returned empty or invalid text response")
 
-    cleaned_result = _clean_opencode_punctuation_output(str(result))
+    cleaned_result = _clean_punctuation_output(strip_thinking(str(result)))
     if not cleaned_result:
-        raise ValueError("OpenCode returned empty text after cleanup")
+        raise ValueError("Model returned empty text after cleanup")
 
     return cleaned_result

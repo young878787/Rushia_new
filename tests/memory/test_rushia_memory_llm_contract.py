@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rushia_memory.memory_tagger.artifacts import build_stream_memory_artifact
-from rushia_memory.memory_tagger.opencode import organize_stream_memory, normalize_memory_payload, plan_memory_windows
+from rushia_memory.memory_tagger.llm import organize_stream_memory, normalize_memory_payload, plan_memory_windows
 from rushia_memory.translation.artifacts import build_bilingual_artifact
-from rushia_memory.translation.opencode import create_client_from_env, create_memory_client_from_env
+from rushia_memory.translation.llm import create_client_from_env
 
 
 class _CapturingClient:
@@ -67,41 +67,13 @@ class RushiaMemoryLlmContractTests(unittest.TestCase):
         self.assertEqual([segment["zh_tw_text"] for segment in artifact["segments"]], [f"譯文 {index}" for index in range(5)])
         self.assertIn("只翻譯 target_segment", client.requests[2][0]["content"])
 
-    def test_memory_client_uses_memory_controls_and_falls_back_to_translation_controls(self) -> None:
-        fallback_env = {
-            "OPENCODE_GO_API_KEY": "test-key",
-            "TRANSLATION_MODEL": "translation-model",
-            "TRANSLATION_THINKING": "disabled",
-            "TRANSLATION_TIMEOUT": "321",
-            "TRANSLATION_MAX_TOKENS": "6543",
-        }
-        with patch("rushia_memory.translation.opencode.load_dotenv"), patch.dict(os.environ, fallback_env, clear=True):
-            translation_client = create_client_from_env()
-            memory_client = create_memory_client_from_env()
+    def test_client_uses_the_shared_model_settings(self) -> None:
+        env = {"MODEL_BASE_URL": "http://gpu-host:8000/v1", "MODEL_API_KEY": "test-key", "MODEL_NAME": "shared-model"}
+        with patch("rushia_model.load_dotenv"), patch.dict(os.environ, env, clear=True):
+            client = create_client_from_env()
 
-        self.assertEqual(translation_client.model, "translation-model")
-        self.assertEqual(memory_client.model, "translation-model")
-        self.assertEqual(memory_client.timeout, 321.0)
-        self.assertEqual(memory_client.max_tokens, 6543)
-        self.assertEqual(translation_client.temperature, 0.0)
-        self.assertEqual(memory_client.temperature, 0.0)
-
-        memory_env = {
-            **fallback_env,
-            "MEMORY_MODEL": "memory-model",
-            "MEMORY_THINKING": "enabled",
-            "MEMORY_TIMEOUT": "456",
-            "MEMORY_MAX_TOKENS": "7654",
-            "MEMORY_TEMPERATURE": "0.25",
-        }
-        with patch("rushia_memory.translation.opencode.load_dotenv"), patch.dict(os.environ, memory_env, clear=True):
-            memory_client = create_memory_client_from_env()
-
-        self.assertEqual(memory_client.model, "memory-model")
-        self.assertEqual(memory_client.thinking, "enabled")
-        self.assertEqual(memory_client.timeout, 456.0)
-        self.assertEqual(memory_client.max_tokens, 7654)
-        self.assertEqual(memory_client.temperature, 0.25)
+        self.assertEqual(client.url, "http://gpu-host:8000/v1/chat/completions")
+        self.assertEqual((client.api_key, client.model, client.thinking), ("test-key", "shared-model", "disabled"))
 
     def test_organize_uses_one_minimal_request_and_deterministic_artifact(self) -> None:
         client = _CapturingClient(

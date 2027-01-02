@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rushia_model import MODEL_PROVIDER
 from rushia_memory.io import now_taipei_iso, stable_text_id
 from rushia_memory.schemas import (
     ARTIFACT_STREAM_MEMORY,
@@ -44,7 +45,7 @@ def build_stream_summary_artifact(
         "input_fingerprint": bilingual_artifact.get("input_fingerprint"),
         **PRIMARY_ENTITY,
         "generated_at": now_taipei_iso(),
-        "provider": "dry_run" if dry_run else bilingual_artifact.get("provider", "opencode"),
+        "provider": "dry_run" if dry_run else bilingual_artifact.get("provider", MODEL_PROVIDER),
         "model": bilingual_artifact.get("model"),
         "reasoning_mode": "disabled" if dry_run else bilingual_artifact.get("reasoning_mode"),
         "prompt_version": PROMPT_VERSION_STREAM_SUMMARY,

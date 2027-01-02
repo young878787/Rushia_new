@@ -21,8 +21,9 @@
 
 | 路徑 | 內容 |
 |---|---|
+| `rushia_model.py` | 標點、翻譯、記憶整理、出題共用的模型設定、請求與 thinking 過濾（[0010](docs/decisions/0010-single-shared-model.md)） |
 | `rushia_transcribe/segmentation/`、`artifacts/` | 讀音檔／VAD／切 chunk；輸出、執行紀錄、舊檔遷移、完整性檢查 |
-| `rushia_memory/memory_tagger/` | `windows`（視窗規劃、prompt、work artifact）、`opencode`（呼叫模型與正規化）、`artifacts` |
+| `rushia_memory/memory_tagger/` | `windows`（視窗規劃、prompt、work artifact）、`llm`（呼叫模型與正規化）、`artifacts` |
 | `rushia_memory/indexing/` | `publish`（正式 v2 索引）、`v2_records`、`graph_views`、`review_gates`、`common` |
 | `rushia_memory/validation/`、`review/` | 產物驗證；人工審查的佇列、決定、dashboard |
 | `rushia_rag_eval/dataset/`、`lightrag/`、`scoring/` | 建題與 workspace；唯讀 client 與 crosswalk；評分與報告 |

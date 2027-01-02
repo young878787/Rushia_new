@@ -244,7 +244,6 @@ async def retry_failed_chunks_async(
                 raw_text,
                 punctuation_client,
                 punctuate_sem,
-                model=args.punctuation_model,
                 max_retries=max(0, int(getattr(args, "punctuation_max_retries", 0))),
                 verbose=False,
             )

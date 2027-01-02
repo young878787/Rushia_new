@@ -18,11 +18,11 @@ from .indexing import (
 from .io import cleanup_stale_temp_files, now_taipei_iso, read_json, write_json
 from .manifest import build_input_manifest
 from .memory_tagger import build_stream_memory_artifact, organize_stream_memory
-from .memory_tagger.opencode import RollingWindowMemoryError
+from .memory_tagger.llm import RollingWindowMemoryError
 from .resume import load_resume_state, update_resume_state
 from .schemas import CONTEXT_PACK_VERSION, PROMPT_VERSION_TRANSLATION
-from .translation import build_bilingual_artifact, create_client_from_env, create_memory_client_from_env
-from .translation.opencode import TranslationMemoryResponseError
+from .translation import build_bilingual_artifact, create_client_from_env
+from .translation.llm import TranslationMemoryResponseError
 from .validation import validate_translation_memory_outputs
 from .wiki_context import build_wiki_context_pack
 
@@ -132,8 +132,7 @@ def run_translation_memory_sample(
             }
         )
 
-        translation_client = None if dry_run else create_client_from_env()
-        memory_client = None if dry_run else create_memory_client_from_env()
+        translation_client = memory_client = None if dry_run else create_client_from_env()
         outputs: list[dict[str, Any]] = []
         index_artifacts: dict[str, Any] | None = None
         selected_files = list(manifest["files"])
@@ -352,7 +351,7 @@ def run_translation_memory_pipeline(
 
 def probe_translation_memory() -> dict[str, Any]:
     try:
-        client = create_memory_client_from_env()
+        client = create_client_from_env()
         payload = organize_stream_memory(
             client,
             {
@@ -586,7 +585,7 @@ def build_validate_arg_parser() -> argparse.ArgumentParser:
 
 
 def build_probe_arg_parser() -> argparse.ArgumentParser:
-    return argparse.ArgumentParser(description="Probe OpenCode and the v2 memory response schema.")
+    return argparse.ArgumentParser(description="Probe the configured model and the v2 memory response schema.")
 
 
 # Legacy CLI flags the package no longer accepts. We intercept them with a

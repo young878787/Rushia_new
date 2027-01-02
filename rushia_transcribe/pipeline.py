@@ -139,7 +139,7 @@ async def process_audio_async(
 
         print(
             f"📝 啟動 workers：vLLM 同時請求上限 x{args.vllm_concurrency}，"
-            f"{args.punctuation_provider} punctuation x{args.punctuation_concurrency}，writer x1..."
+            f"punctuation x{args.punctuation_concurrency}，writer x1..."
         )
         output_dir.mkdir(parents=True, exist_ok=True)
         if chunk_log_path.exists():
@@ -249,7 +249,6 @@ async def process_audio_async(
                         raw_text,
                         punctuation_client,
                         punctuate_sem,
-                        model=args.punctuation_model,
                         max_retries=0,
                     )
                     if punctuated_text:

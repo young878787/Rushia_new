@@ -5,7 +5,7 @@ from pathlib import Path
 
 from rushia_memory.cli import run_translation_memory_sample
 from rushia_memory.manifest import build_input_manifest
-from rushia_memory.memory_tagger.opencode import normalize_memory_payload
+from rushia_memory.memory_tagger.llm import normalize_memory_payload
 from rushia_memory.wiki_context.builder import (
     build_wiki_context_pack,
     find_glossary_hits,

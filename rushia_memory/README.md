@@ -8,31 +8,17 @@ It does not modify `rushia_transcribe`, ASR, VAD, or punctuation behavior.
 
 ## Environment
 
-Live OpenCode calls share the existing OpenCode URL and API key. Translation
-and memory organization use independent model controls, so punctuation,
-translation, and memory can switch models, thinking mode, timeout, and token
-budgets independently:
+Translation and memory organization use the one model shared by the whole
+project (`rushia_model.py`), served by a remote vLLM endpoint:
 
 ```text
-OPENCODE_GO_API_KEY=
-OPENCODE_GO_CHAT_COMPLETIONS_URL=https://opencode.ai/zen/go/v1/chat/completions
-TRANSLATION_MODEL=deepseek-v4-flash
-TRANSLATION_THINKING=disabled
-TRANSLATION_TIMEOUT=180
-TRANSLATION_MAX_TOKENS=4096
-TRANSLATION_TEMPERATURE=0
-MEMORY_MODEL=deepseek-v4-pro
-MEMORY_THINKING=disabled
-MEMORY_TIMEOUT=600
-MEMORY_MAX_TOKENS=32768
-MEMORY_TEMPERATURE=0
+MODEL_BASE_URL=http://gpu-host:8000/v1
+MODEL_API_KEY=
+MODEL_NAME=
 ```
 
-`PUNCTUATION_MODEL`, `PUNCTUATION_THINKING`, `PUNCTUATION_TIMEOUT`, and
-`PUNCTUATION_MAX_TOKENS` remain for punctuation only. Legacy `OPENCODE_*` model
-control keys are still accepted as fallbacks during migration. If `MEMORY_*` is
-not set, memory organization temporarily falls back to the matching
-`TRANSLATION_*` value.
+Leave `MODEL_API_KEY` empty if vLLM runs without `--api-key`. Thinking is
+disabled in the request, and any `<think>` text left in the reply is removed.
 
 Translation uses a five-segment sliding context window (two preceding, target,
 two following segments). Context is supplied only for disambiguation; each
@@ -41,8 +27,7 @@ target segment.
 
 Memory organization uses independent 15-segment windows with stride 10. Each
 window receives the complete `ja_raw_text`, `ja_text`, and `zh_tw_text` for its
-eligible segments, and the configured `MEMORY_MAX_TOKENS` is passed through to
-the provider. Items are evidence-bound; relationship claims without explicit
+eligible segments, with an output limit of 32768 tokens. Items are evidence-bound; relationship claims without explicit
 source evidence are rejected during normalization.
 
 ## Commands
@@ -70,7 +55,7 @@ Runtime reports default to `logs/translation_memory/` and the terminal
 stays compact by default: a visible `tqdm` progress bar plus the final summary.
 Use `--no-progress` when you want a fully quiet run.
 
-Live 5-file full workflow sample, requires `OPENCODE_GO_API_KEY`:
+Live 5-file full workflow sample, requires `MODEL_BASE_URL` and `MODEL_NAME`:
 
 ```powershell
 python -m rushia_memory run --limit-files 5
@@ -80,7 +65,7 @@ python -m rushia_memory run --limit-files 5
 
 Long runs frequently crash on a few unusually long CJK source filenames
 (`OSError: [Errno 36] File name too long` was the original symptom) or
-transient OpenCode timeouts. To avoid re-paying the LLM cost for every
+transient model timeouts. To avoid re-paying the LLM cost for every
 already-completed source, the pipeline tracks per-source progress in
 `logs/translation_memory/resume_state.json`. Each source whose
 `<stem>.bilingual.json` and `<stem>.memory.json` artifacts are already on disk
@@ -101,7 +86,7 @@ Stale atomic-write temp files (both the old long-prefix leftovers and the new
 `.rushia.*.tmp` files) are swept on startup so a crashed run never leaves the
 working tree in a broken state.
 
-Probe live OpenCode auth and JSON contract:
+Probe live model auth and JSON contract:
 
 ```powershell
 python -m rushia_memory probe
@@ -119,7 +104,7 @@ Legacy compatibility wrappers remain available:
 
 ```powershell
 python scripts\run_translation_memory_sample.py --dry-run --limit-files 1
-python scripts\probe_translation_memory_opencode.py
+python scripts\probe_translation_memory.py
 python scripts\validate_translation_memory_outputs.py
 ```
 

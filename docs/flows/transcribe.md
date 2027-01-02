@@ -26,4 +26,6 @@ flowchart TD
     Final --> Verify["artifacts.verification.verify_completeness"]
 ```
 
+標點用全專案共用的模型（`rushia_model.post_chat`），回應先經 `rushia_model.strip_thinking` 去掉思考內容。
+
 失敗的 chunk 用 `--retry-run` 單獨重跑（`retry_failed.retry_failed_chunks_async`）。

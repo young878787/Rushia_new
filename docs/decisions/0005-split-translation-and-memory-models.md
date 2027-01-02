@@ -1,6 +1,6 @@
 # 0005 翻譯與記憶整理的模型設定分開
 
-- 狀態：採用
+- 狀態：被 [0010](0010-single-shared-model.md) 取代
 - 日期：2026-07-21
 - 來源：[計畫書](../plans/completed/2026-07-21_rushia_memory_contextual_translation_and_model_split_plan.md)「模型設定」。事後追溯（2027-01-01）
 

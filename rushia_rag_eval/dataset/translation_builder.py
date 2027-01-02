@@ -5,6 +5,8 @@ import json
 import time
 from typing import Any, Callable, Mapping, Protocol
 
+from rushia_model import MODEL_PROVIDER
+
 from .dataset_builder import validate_draft_pairs
 
 
@@ -77,7 +79,7 @@ def generate_question_candidate(
             if provider_callback is not None:
                 provider_callback(
                     {
-                        "provider": "opencode",
+                        "provider": MODEL_PROVIDER,
                         "model": client.model,
                         "purpose": "source_question_candidate",
                         "attempt": attempt + 1,
@@ -90,7 +92,7 @@ def generate_question_candidate(
         if provider_callback is not None:
             provider_callback(
                 {
-                    "provider": "opencode",
+                    "provider": MODEL_PROVIDER,
                     "model": client.model,
                     "purpose": "source_question_candidate",
                     "attempt": attempt + 1,
@@ -107,7 +109,7 @@ def generate_question_candidate(
                 "source_original": str(response.get("source_original_question") or "").strip(),
                 "translated_zh_tw": "__pending_translation_from_bilingual_source__",
             },
-            "generation": {"provider": "opencode", "model": client.model, "status": "draft"},
+            "generation": {"provider": MODEL_PROVIDER, "model": client.model, "status": "draft"},
         }
         last_issues = validate_draft_pairs([candidate])
         if not last_issues:
@@ -179,7 +181,7 @@ def generate_translation_draft(
         if provider_callback is not None:
             provider_callback(
                 {
-                    "provider": "opencode",
+                    "provider": MODEL_PROVIDER,
                     "model": client.model,
                     "purpose": "translated_question_candidate",
                     "attempt": 1,
@@ -192,7 +194,7 @@ def generate_translation_draft(
     if provider_callback is not None:
         provider_callback(
             {
-                "provider": "opencode",
+                "provider": MODEL_PROVIDER,
                 "model": client.model,
                 "purpose": "translated_question_candidate",
                 "attempt": 1,
@@ -212,7 +214,7 @@ def generate_translation_draft(
             str(item.get("evidence_id") or ""): str(item.get("zh_tw_text_sha256") or "")
             for item in translated_evidence
         },
-        "generation": {"provider": "opencode", "model": client.model, "status": "draft"},
+        "generation": {"provider": MODEL_PROVIDER, "model": client.model, "status": "draft"},
     }
 
 

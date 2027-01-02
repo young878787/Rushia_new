@@ -13,7 +13,7 @@ from rushia_memory.schemas.constants import (
     MEMORY_TEMPORAL_SCOPES,
     PRIMARY_ENTITY_ID,
 )
-from rushia_memory.translation.opencode import TranslationMemoryClient
+from rushia_memory.translation.llm import TranslationMemoryClient
 
 from .windows import (
     MAX_MEMORY_SUMMARY_CHARS,

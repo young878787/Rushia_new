@@ -44,7 +44,7 @@ data/audio/wav/雜談/*.wav                       (分離後人聲)
 transcribe_pipeline.py / rushia_transcribe
         │   ① silero-vad 切 chunk(60–150s)
         │   ② vLLM /v1/chat/completions ASR(注入日文詞彙提示)
-        │   ③ 標點(google Gemini 或 opencode Go provider)
+        │   ③ 標點(共用模型)
         ▼
 data/raw/**/*.json                                (轉譯結果,含每 chunk 文字與時間戳)
         │
@@ -116,14 +116,15 @@ notepad .env
 > - 若伺服器只掛一個模型,`ASR_MODEL_NAME` 可留空。
 > - 若伺服器多模型,client 端必須帶 `ASR_MODEL_NAME`(或 `--asr-model-name`)指向 ASR 模型。
 
-### 4.2 標點 / 翻譯 / 記憶整理
+### 4.2 標點 / 翻譯 / 記憶整理 / 出題(共用同一個模型)
 
-| 區塊 | 變數 |
-|---|---|
-| Provider 選擇 | `PUNCTUATION_PROVIDER`(`google` / `opencode`) |
-| OpenCode Go | `OPENCODE_GO_API_KEY`、`OPENCODE_GO_CHAT_COMPLETIONS_URL` |
-| Google Gemini | `GEMINI_API_KEY`(可選 `GEMINI_BASE_URL` / `GEMINI_API_VERSION` / `GEMINI_PUNCTUATION_MODEL`) |
-| 模型控制 | `PUNCTUATION_MODEL` / `TRANSLATION_MODEL` / `MEMORY_MODEL`,各自的 `*_THINKING` / `*_TIMEOUT` / `*_MAX_TOKENS` / `*_TEMPERATURE` |
+| 變數 | 必填 | 用途 |
+|---|---|---|
+| `MODEL_BASE_URL` | 是 | 遠端 vLLM 位址(OpenAI 相容),例如 `http://gpu-host:8000/v1` |
+| `MODEL_API_KEY` | 否 | vLLM 有設 `--api-key` 時填同值;留空不帶 `Authorization` header |
+| `MODEL_NAME` | 是 | vLLM 端掛載的模型 id |
+
+請求會關閉 thinking,回應裡殘留的 `<think>` 由後端濾掉。
 
 ---
 

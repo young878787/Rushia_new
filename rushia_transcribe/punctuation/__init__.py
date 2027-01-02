@@ -4,56 +4,32 @@ import asyncio
 import logging
 import time
 
-from google import genai
+from rushia_model import ModelSettings
 
-from ..config import PUNCTUATION_MODEL
 from .client import (
-    PunctuationClient,
-    _coerce_punctuation_client,
     _RETRYABLE_EXCEPTIONS,
     _get_error_code,
     _is_non_retryable_error,
     _is_rate_limit_error,
     _compute_retry_wait,
 )
-from .google import _call_gemini_punctuation
-from .opencode import _call_opencode_punctuation
+from .llm import _call_punctuation
 
 
-def _call_punctuation(
-    text: str,
-    punctuation_client: PunctuationClient | genai.Client,
-    model: str = PUNCTUATION_MODEL,
-) -> str:
-    """依 provider 呼叫實際標點 API。"""
-    client = _coerce_punctuation_client(punctuation_client)
-
-    if client.provider == "google":
-        if client.google_client is None:
-            raise ValueError("Google punctuation client is not initialized")
-        return _call_gemini_punctuation(text, client.google_client, model)
-
-    if client.provider == "opencode":
-        return _call_opencode_punctuation(text, client, model)
-
-    raise ValueError(f"Unsupported punctuation provider: {client.provider}")
-
-
-def _validate_punctuation_length(text: str, punctuated: str, provider: str) -> None:
+def _validate_punctuation_length(text: str, punctuated: str) -> None:
     """避免標點模型改寫內容太多。"""
     length_diff_ratio = abs(len(punctuated) - len(text)) / max(len(text), 1)
     if length_diff_ratio > 0.25:
-        raise ValueError(f"{provider} punctuation text length diff ratio too large ({length_diff_ratio * 100:.1f}%)")
+        raise ValueError(f"punctuation text length diff ratio too large ({length_diff_ratio * 100:.1f}%)")
 
 
 def add_punctuation(
     text: str,
-    punctuation_client: PunctuationClient | genai.Client,
-    model: str = PUNCTUATION_MODEL,
+    punctuation_client: ModelSettings,
     max_retries: int = 3,
 ) -> str:
     """
-    呼叫指定 provider 為日文補標點。
+    呼叫共用模型為日文補標點。
     若回傳與原文長度差異 >25%，或原文為空，則回傳原文。
     若 API 失敗或結果不符預期，會進行指數退避重試，重試等待固定為 5、10、15 秒。
     遇到不可重試的錯誤（400/401/403/404）會立即 raise（不浪費重試配額）。
@@ -65,12 +41,11 @@ def add_punctuation(
     if not text:
         return text
 
-    client = _coerce_punctuation_client(punctuation_client)
     last_exc: Exception | None = None
     for attempt in range(max_retries + 1):
         try:
-            punctuated = _call_punctuation(text, client, model)
-            _validate_punctuation_length(text, punctuated, client.provider)
+            punctuated = _call_punctuation(text, punctuation_client)
+            _validate_punctuation_length(text, punctuated)
             return punctuated
         except Exception as exc:
             last_exc = exc
@@ -78,8 +53,7 @@ def add_punctuation(
                 # 不可重試的錯誤：立即拋出，不浪費重試配額
                 err_code = _get_error_code(exc)
                 logging.warning(
-                    "⚠️ %s 標點 API 不可重試的錯誤（%s: %s），拋出例外。",
-                    client.provider,
+                    "⚠️ 標點 API 不可重試的錯誤（%s: %s），拋出例外。",
                     err_code,
                     exc,
                 )
@@ -91,8 +65,7 @@ def add_punctuation(
 
             if attempt == max_retries or not is_retryable:
                 logging.warning(
-                    "⚠️ %s 標點 API 呼叫失敗或結果不符預期（%s: %s），已達最大重試次數，拋出例外。",
-                    client.provider,
+                    "⚠️ 標點 API 呼叫失敗或結果不符預期（%s: %s），已達最大重試次數，拋出例外。",
                     err_code,
                     exc,
                 )
@@ -100,8 +73,7 @@ def add_punctuation(
 
             wait = _compute_retry_wait(attempt, rate_limited)
             logging.warning(
-                "⚠️ %s 標點 API 失敗（%s%s），%s 秒後重試（第 %d/%d 次）...",
-                client.provider,
+                "⚠️ 標點 API 失敗（%s%s），%s 秒後重試（第 %d/%d 次）...",
                 err_code,
                 "，速率限制" if rate_limited else "",
                 wait,
@@ -118,15 +90,14 @@ def add_punctuation(
 
 async def add_punctuation_async(
     text: str,
-    punctuation_client: PunctuationClient | genai.Client,
+    punctuation_client: ModelSettings,
     semaphore: asyncio.Semaphore,
-    model: str = PUNCTUATION_MODEL,
     max_retries: int = 3,
     verbose: bool = True,
 ) -> str:
     """
     非同步為單段文字補標點，配合 Semaphore 控制併發數。
-    使用 asyncio.to_thread 將同步 provider 呼叫放到背景執行緒執行。
+    使用 asyncio.to_thread 將同步模型呼叫放到背景執行緒執行。
     重試等待固定為 5、10、15 秒。
     遇到不可重試的錯誤（400/401/403/404）會立即 raise。
     所有重試耗盡或非可重試錯誤時會 raise 最後一個例外，由呼叫端決定如何 fallback。
@@ -135,7 +106,6 @@ async def add_punctuation_async(
     if not text:
         return text
 
-    client = _coerce_punctuation_client(punctuation_client)
     async with semaphore:
         last_exc: Exception | None = None
         for attempt in range(max_retries + 1):
@@ -143,10 +113,9 @@ async def add_punctuation_async(
                 punctuated = await asyncio.to_thread(
                     _call_punctuation,
                     text,
-                    client,
-                    model,
+                    punctuation_client,
                 )
-                _validate_punctuation_length(text, punctuated, client.provider)
+                _validate_punctuation_length(text, punctuated)
                 return punctuated
             except Exception as exc:
                 last_exc = exc
@@ -155,8 +124,7 @@ async def add_punctuation_async(
                     err_code = _get_error_code(exc)
                     if verbose:
                         logging.warning(
-                            "⚠️ %s 標點 API 不可重試的錯誤（%s: %s），拋出例外。",
-                            client.provider,
+                            "⚠️ 標點 API 不可重試的錯誤（%s: %s），拋出例外。",
                             err_code,
                             exc,
                         )
@@ -169,8 +137,7 @@ async def add_punctuation_async(
                 if attempt == max_retries or not is_retryable:
                     if verbose:
                         logging.warning(
-                            "⚠️ %s 標點 API 呼叫失敗或結果不符預期（%s: %s），已達最大重試次數，拋出例外。",
-                            client.provider,
+                            "⚠️ 標點 API 呼叫失敗或結果不符預期（%s: %s），已達最大重試次數，拋出例外。",
                             err_code,
                             exc,
                         )
@@ -179,8 +146,7 @@ async def add_punctuation_async(
                 wait = _compute_retry_wait(attempt, rate_limited)
                 if verbose:
                     logging.warning(
-                        "⚠️ %s 標點 API 失敗（%s%s），%s 秒後重試（第 %d/%d 次）...",
-                        client.provider,
+                        "⚠️ 標點 API 失敗（%s%s），%s 秒後重試（第 %d/%d 次）...",
                         err_code,
                         "，速率限制" if rate_limited else "",
                         wait,

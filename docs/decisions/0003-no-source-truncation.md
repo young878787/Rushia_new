@@ -1,6 +1,6 @@
 # 0003 記憶視窗傳送完整來源文字
 
-- 狀態：採用
+- 狀態：採用（`MEMORY_MAX_TOKENS` 環境變數被 [0010](0010-single-shared-model.md) 改為程式內的預設值）
 - 日期：2026-07-21
 - 來源：[計畫書](../plans/completed/2026-07-20_rushia_memory_rolling_window_consolidation_plan.md)「完整來源文字規則」；commit `1e5725d`。事後追溯（2027-01-01）
 
